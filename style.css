@@ -357,6 +357,101 @@ select.input-glow, select.input-glass {
 
 .animate-shake { animation: shake 0.35s ease-in-out; }
 
+/* 12. Hotstar-Style Profile Picker */
+.profile-tile {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.85rem 0.5rem;
+    border-radius: 22px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    cursor: pointer;
+    position: relative;
+    transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1), border-color 0.25s ease, background 0.25s ease, box-shadow 0.25s ease;
+}
+
+.profile-tile:hover {
+    transform: translateY(-4px) scale(1.02);
+    background: rgba(255, 255, 255, 0.07);
+    border-color: rgba(245, 166, 35, 0.45);
+    box-shadow: 0 12px 26px rgba(0, 0, 0, 0.5), 0 0 18px rgba(245, 166, 35, 0.18);
+}
+
+.profile-avatar {
+    width: 64px;
+    height: 64px;
+    border-radius: 18px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--font-heading);
+    font-weight: 800;
+    font-size: 1.35rem;
+    color: #0c0804;
+    letter-spacing: -0.02em;
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.55), inset 0 1px 1px rgba(255, 255, 255, 0.35);
+    border: 2px solid rgba(255, 255, 255, 0.22);
+    transition: border-color 0.25s ease;
+}
+
+.profile-tile:hover .profile-avatar {
+    border-color: rgba(255, 255, 255, 0.7);
+}
+
+.profile-avatar-lg {
+    width: 82px;
+    height: 82px;
+    border-radius: 24px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--font-heading);
+    font-weight: 800;
+    font-size: 1.8rem;
+    color: #0c0804;
+    box-shadow: 0 16px 34px rgba(0, 0, 0, 0.6), inset 0 1px 2px rgba(255, 255, 255, 0.4), 0 0 28px rgba(245, 166, 35, 0.25);
+    border: 2px solid rgba(255, 255, 255, 0.4);
+}
+
+.profile-avatar-add {
+    background: rgba(255, 255, 255, 0.05);
+    border: 2px dashed rgba(245, 166, 35, 0.45);
+    color: #f5a623;
+    box-shadow: none;
+}
+
+.profile-tile:hover .profile-avatar-add {
+    background: rgba(245, 166, 35, 0.14);
+    border-color: #f5a623;
+}
+
+.profile-remove-badge {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    width: 22px;
+    height: 22px;
+    border-radius: 9999px;
+    background: rgba(239, 68, 68, 0.9);
+    color: #fff;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    font-size: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    z-index: 5;
+}
+
+.profile-grad-0 { background: linear-gradient(135deg, #f5a623, #f97316); }
+.profile-grad-1 { background: linear-gradient(135deg, #38bdf8, #3b82f6); }
+.profile-grad-2 { background: linear-gradient(135deg, #4ade80, #10b981); }
+.profile-grad-3 { background: linear-gradient(135deg, #f472b6, #e11d48); }
+.profile-grad-4 { background: linear-gradient(135deg, #c084fc, #7c3aed); }
+.profile-grad-5 { background: linear-gradient(135deg, #facc15, #f59e0b); }
+
 /* 10. Custom Scrollbar */
 .custom-scrollbar::-webkit-scrollbar { width: 4px; }
 .custom-scrollbar::-webkit-scrollbar-track { background: rgba(255, 255, 255, 0.05); }

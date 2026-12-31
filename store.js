@@ -252,7 +252,8 @@ function updateDbStatus(connected, text = null) {
     isDbConnected = connected;
     const badges = [
         document.getElementById('dbConnectionBadge'),
-        document.getElementById('dbConnectionBadgeLogin')
+        document.getElementById('dbConnectionBadgeLogin'),
+        document.getElementById('dbConnectionBadgeProfiles')
     ].filter(Boolean);
 
     badges.forEach(badge => {
@@ -288,8 +289,12 @@ async function initSystem() {
                 updateDbStatus(true, 'MongoDB');
 
                 // Refresh auth screen view if user is not logged in and not currently on register
-                if (!currentUser && typeof showLogin === 'function' && userRegistry.length > 0 && location.hash !== '#/register') {
-                    showLogin();
+                if (!currentUser && userRegistry.length > 0 && location.hash !== '#/register') {
+                    if (typeof getSavedProfiles === 'function' && getSavedProfiles().length > 0) {
+                        if (typeof showProfilePicker === 'function') showProfilePicker();
+                    } else if (typeof showLogin === 'function') {
+                        showLogin();
+                    }
                 }
             }
         } else {
