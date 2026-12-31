@@ -274,7 +274,8 @@ async function initSystem() {
     // 2. Fetch from MongoDB backend
     try {
         const res = await fetch(`${API_BASE}/api/users`);
-        if (res.ok) {
+        const isJson = (res.headers && typeof res.headers.get === 'function' ? (res.headers.get('content-type') || '') : '').toLowerCase().includes('application/json');
+        if (res.ok && isJson) {
             const data = await res.json();
             if (data.success && Array.isArray(data.users)) {
                 data.users.forEach(u => {
@@ -328,9 +329,12 @@ function syncDataWithBackend() {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(payload)
             });
-            if (res.ok) {
+            const isJson = (res.headers && typeof res.headers.get === 'function' ? (res.headers.get('content-type') || '') : '').toLowerCase().includes('application/json');
+            if (res.ok && isJson) {
                 updateDbStatus(true, 'MongoDB Synced');
                 setTimeout(() => updateDbStatus(true, 'MongoDB'), 2000);
+            } else {
+                updateDbStatus(false, 'Local Cache');
             }
         } catch (e) {
             console.warn("MongoDB sync failed, data preserved in localStorage:", e);
@@ -388,7 +392,8 @@ async function loadData() {
     // 2. Fetch authoritative state from MongoDB backend
     try {
         const res = await fetch(`${API_BASE}/api/data/${currentUser.id}`);
-        if (res.ok) {
+        const isJson = (res.headers && typeof res.headers.get === 'function' ? (res.headers.get('content-type') || '') : '').toLowerCase().includes('application/json');
+        if (res.ok && isJson) {
             const data = await res.json();
             if (data.success && !data.isNewUser) {
                 if (data.expensesData) expensesData = data.expensesData;
@@ -882,11 +887,13 @@ async function syncDataWithBackendImmediate() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload)
         });
-        if (res.ok) {
+        const isJson = (res.headers && typeof res.headers.get === 'function' ? (res.headers.get('content-type') || '') : '').toLowerCase().includes('application/json');
+        if (res.ok && isJson) {
             updateDbStatus(true, 'MongoDB Synced');
             setTimeout(() => updateDbStatus(true, 'MongoDB'), 2000);
             return true;
         }
+        updateDbStatus(false, 'Local Cache');
     } catch (e) {
         console.warn('Immediate MongoDB sync failed, saved in localStorage:', e);
         updateDbStatus(false, 'Local Cache');

@@ -18,6 +18,22 @@ function isValidPinFormat(pin) {
     return /^\d{4}$/.test(String(pin || '').trim());
 }
 
+function isJsonResponse(res) {
+    const ct = (res && res.headers && typeof res.headers.get === 'function')
+        ? (res.headers.get('content-type') || '')
+        : '';
+    return ct.toLowerCase().includes('application/json');
+}
+
+function isBackendUnavailableResponse(res) {
+    if (!res) return true;
+    // Static hosts (Netlify/GitHub Pages/etc.) return 404/405/501 or HTML instead of API JSON
+    if (res.status === 404 || res.status === 405 || res.status === 501 || res.status === 502 || res.status === 503 || res.status === 504) {
+        return true;
+    }
+    return !isJsonResponse(res);
+}
+
 function escapeAuthHtml(str) {
     return String(str == null ? '' : str)
         .replace(/&/g, '&amp;')
@@ -170,7 +186,7 @@ async function checkAvailabilityNow() {
         if (username && isValidUsernameFormat(username)) params.set('username', username);
 
         const res = await fetch(`${API_BASE}/api/users/check?${params.toString()}`);
-        if (res.ok) {
+        if (res.ok && isJsonResponse(res)) {
             const data = await res.json();
             if (data.success) {
                 if (email && isValidEmailFormat(email)) {
@@ -398,12 +414,50 @@ async function registerUser() {
         submitBtn.innerText = 'Creating Account...';
     }
 
+    const completeLocalRegister = async () => {
+        if (userRegistry.some(u => String(u.email || '').toLowerCase() === email)) {
+            setInlineAuthMessage('regErrorMsg', 'This email is already registered.');
+            setFieldStatus('regEmailStatus', '✗ Email is already registered', 'text-red-400');
+            triggerShake(emailEl);
+            return;
+        }
+        if (userRegistry.some(u => String(u.username || '').toLowerCase() === username)) {
+            setInlineAuthMessage('regErrorMsg', 'This username is already taken.');
+            setFieldStatus('regUsernameStatus', '✗ Username is taken — pick a suggestion', 'text-red-400');
+            renderUsernameSuggestions(buildLocalUsernameSuggestions(name, email, username, 4));
+            triggerShake(userEl);
+            return;
+        }
+        const newUser = { id: 'u_' + Date.now(), name, email, username, pin };
+        userRegistry.push(newUser);
+        localStorage.setItem('neonFlux_registry', JSON.stringify(userRegistry));
+        currentUser = { id: newUser.id, name: newUser.name, email: newUser.email, username: newUser.username };
+        if (typeof updateDbStatus === 'function') updateDbStatus(false, 'Local Cache');
+        nameEl.value = '';
+        emailEl.value = '';
+        userEl.value = '';
+        pinEl.value = '';
+        confirmEl.value = '';
+        renderUsernameSuggestions([]);
+        setFieldStatus('regEmailStatus', '');
+        setFieldStatus('regUsernameStatus', '');
+        setFieldStatus('regPinStatus', '');
+        await loadApp();
+    };
+
     try {
         const res = await fetch(`${API_BASE}/api/auth/register`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ name, email, username, pin, confirmPin })
         });
+
+        // Static host (e.g. Netlify) or offline proxy returned 404/405/HTML instead of backend JSON
+        if (isBackendUnavailableResponse(res)) {
+            await completeLocalRegister();
+            return;
+        }
+
         const data = await res.json().catch(() => ({}));
 
         if (res.ok && data.success && data.user) {
@@ -434,23 +488,8 @@ async function registerUser() {
             triggerShake(userEl);
         }
     } catch (e) {
-        // Offline fallback registration
-        if (userRegistry.some(u => String(u.email || '').toLowerCase() === email)) {
-            setInlineAuthMessage('regErrorMsg', 'This email is already registered.');
-            triggerShake(emailEl);
-            return;
-        }
-        if (userRegistry.some(u => String(u.username || '').toLowerCase() === username)) {
-            setInlineAuthMessage('regErrorMsg', 'This username is already taken.');
-            renderUsernameSuggestions(buildLocalUsernameSuggestions(name, email, username, 4));
-            triggerShake(userEl);
-            return;
-        }
-        const newUser = { id: 'u_' + Date.now(), name, email, username, pin };
-        userRegistry.push(newUser);
-        localStorage.setItem('neonFlux_registry', JSON.stringify(userRegistry));
-        currentUser = { id: newUser.id, name: newUser.name, email: newUser.email, username: newUser.username };
-        await loadApp();
+        // Network error / offline fallback registration
+        await completeLocalRegister();
     } finally {
         if (submitBtn) {
             submitBtn.disabled = false;
@@ -488,12 +527,42 @@ async function authenticateUser() {
         submitBtn.innerText = 'Verifying...';
     }
 
+    const completeLocalLogin = async () => {
+        const user = userRegistry.find(u => {
+            const matchId = (
+                String(u.email || '').toLowerCase() === identifier ||
+                String(u.username || '').toLowerCase() === identifier ||
+                (!u.username && String(u.name || '').toLowerCase() === identifier)
+            );
+            return matchId && u.pin && String(u.pin) === pin;
+        });
+
+        if (user) {
+            currentUser = { id: user.id, name: user.name, username: user.username || '', email: user.email || '' };
+            if (typeof updateDbStatus === 'function') updateDbStatus(false, 'Local Cache');
+            pinField.value = '';
+            setInlineAuthMessage('authErrorMsg', '');
+            await loadApp();
+        } else {
+            setInlineAuthMessage('authErrorMsg', 'Account not found or incorrect PIN (Local Cache).');
+            triggerShake(pinField);
+            pinField.value = '';
+        }
+    };
+
     try {
         const res = await fetch(`${API_BASE}/api/auth/login`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ identifier, pin })
         });
+
+        // Static host (e.g. Netlify) or offline proxy returned 404/405/HTML instead of backend JSON
+        if (isBackendUnavailableResponse(res)) {
+            await completeLocalLogin();
+            return;
+        }
+
         const data = await res.json().catch(() => ({}));
 
         if (res.ok && data.success && data.user) {
@@ -509,25 +578,8 @@ async function authenticateUser() {
         triggerShake(pinField);
         pinField.value = '';
     } catch (e) {
-        // Offline fallback (only works for cached accounts that include local pin)
-        const user = userRegistry.find(u => {
-            const matchId = (
-                String(u.email || '').toLowerCase() === identifier ||
-                String(u.username || '').toLowerCase() === identifier ||
-                (!u.username && String(u.name || '').toLowerCase() === identifier)
-            );
-            return matchId && u.pin && String(u.pin) === pin;
-        });
-
-        if (user) {
-            currentUser = { id: user.id, name: user.name, username: user.username || '', email: user.email || '' };
-            pinField.value = '';
-            await loadApp();
-        } else {
-            setInlineAuthMessage('authErrorMsg', 'Server offline or invalid credentials.');
-            triggerShake(pinField);
-            pinField.value = '';
-        }
+        // Network error / offline fallback login
+        await completeLocalLogin();
     } finally {
         if (submitBtn) {
             submitBtn.disabled = false;
