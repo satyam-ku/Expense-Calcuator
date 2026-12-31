@@ -17,6 +17,7 @@ let expensesSortOrder = 'date-desc'; // 'date-desc' | 'date-asc' | 'amount-desc'
 let personTxSortOrder = 'date-desc'; // 'date-desc' | 'date-asc' | 'amount-desc' | 'amount-asc'
 let expensesMonthFilter = 'current'; // 'current' | 'all' | specific 'MMM YYYY'
 let personTxMonthFilter = 'current'; // 'current' | 'all'
+let notesMonthFilter = 'all'; // 'all' | 'current' | specific 'MMM YYYY'
 
 let activePersonId = null;
 let activeTxType = 'GAVE';
@@ -28,6 +29,73 @@ let selectedPastYear = null;
 let activeNoteViewingId = null; 
 let showAllExpenses = false;
 let currentTab = 'expenses';
+
+// Pagination State (10 items per page)
+const TX_PAGE_SIZE = 10;
+let expensesCurrentPage = 1;
+let personTxCurrentPage = 1;
+
+function buildPaginationHTML(currentPage, totalItems, pageSize, handlerName) {
+    if (totalItems <= 0) return '';
+    const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+    const safePage = Math.min(Math.max(1, currentPage), totalPages);
+    const offset = (safePage - 1) * pageSize;
+    const startItem = offset + 1;
+    const endItem = Math.min(totalItems, offset + pageSize);
+
+    if (totalPages === 1) {
+        return `
+            <div class="flex items-center justify-center text-[10px] font-mono uppercase tracking-widest text-gray-500">
+                Showing ${startItem}–${endItem} of ${totalItems}
+            </div>
+        `;
+    }
+
+    // Build smart page list with ellipsis (e.g. 1 ... 4 5 6 ... 12)
+    const pages = [];
+    const addPage = (p) => { if (!pages.includes(p)) pages.push(p); };
+    addPage(1);
+    for (let p = safePage - 1; p <= safePage + 1; p++) {
+        if (p > 1 && p < totalPages) addPage(p);
+    }
+    addPage(totalPages);
+    pages.sort((a, b) => a - b);
+
+    let pageButtonsHtml = '';
+    for (let i = 0; i < pages.length; i++) {
+        if (i > 0 && pages[i] - pages[i - 1] > 1) {
+            pageButtonsHtml += `<span class="px-1 text-[10px] text-gray-600 font-mono select-none">…</span>`;
+        }
+        const p = pages[i];
+        const isActive = p === safePage;
+        pageButtonsHtml += `
+            <button onclick="${handlerName}(${p})" ${isActive ? 'aria-current="page"' : ''} class="min-w-[30px] h-8 px-2 rounded-xl text-[11px] font-mono font-bold transition-all border ${isActive ? 'bg-amber-500 text-black border-amber-400 shadow-[0_0_12px_rgba(245,166,35,0.35)]' : 'bg-white/5 text-gray-300 border-white/10 hover:bg-white/10 hover:text-white'}">
+                ${p}
+            </button>
+        `;
+    }
+
+    const prevDisabled = safePage <= 1;
+    const nextDisabled = safePage >= totalPages;
+
+    return `
+        <div class="flex flex-col sm:flex-row items-center justify-between gap-3">
+            <span class="text-[10px] font-mono uppercase tracking-widest text-gray-400">
+                Showing <span class="text-white font-bold">${startItem}–${endItem}</span> of <span class="text-white font-bold">${totalItems}</span>
+                <span class="text-gray-600 ml-1">• Page ${safePage}/${totalPages}</span>
+            </span>
+            <div class="flex items-center gap-1.5">
+                <button onclick="${handlerName}(${safePage - 1})" ${prevDisabled ? 'disabled' : ''} class="h-8 px-3 rounded-xl text-[10px] font-mono font-bold uppercase tracking-wider border transition-all flex items-center gap-1 ${prevDisabled ? 'bg-white/[0.02] text-gray-600 border-white/5 cursor-not-allowed' : 'bg-white/5 text-amber-300 border-white/10 hover:bg-white/10 hover:border-amber-400/30'}">
+                    <i class="fa-solid fa-chevron-left text-[9px]"></i> Prev
+                </button>
+                <div class="flex items-center gap-1">${pageButtonsHtml}</div>
+                <button onclick="${handlerName}(${safePage + 1})" ${nextDisabled ? 'disabled' : ''} class="h-8 px-3 rounded-xl text-[10px] font-mono font-bold uppercase tracking-wider border transition-all flex items-center gap-1 ${nextDisabled ? 'bg-white/[0.02] text-gray-600 border-white/5 cursor-not-allowed' : 'bg-white/5 text-amber-300 border-white/10 hover:bg-white/10 hover:border-amber-400/30'}">
+                    Next <i class="fa-solid fa-chevron-right text-[9px]"></i>
+                </button>
+            </div>
+        </div>
+    `;
+}
 
 // --- Shared Date & Month-Year Engine ---
 const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -250,7 +318,8 @@ function syncDataWithBackend() {
                     expensesSortOrder,
                     personTxSortOrder,
                     expensesMonthFilter,
-                    personTxMonthFilter
+                    personTxMonthFilter,
+                    notesMonthFilter
                 }
             };
             const res = await fetch(`${API_BASE}/api/data/${currentUser.id}`, {
@@ -280,6 +349,7 @@ function saveAll() {
     localStorage.setItem('neonFlux_noteSort_' + currentUser.id, notesSortOrder);
     localStorage.setItem('neonFlux_expensesSort_' + currentUser.id, expensesSortOrder);
     localStorage.setItem('neonFlux_personTxSort_' + currentUser.id, personTxSortOrder);
+    localStorage.setItem('neonFlux_notesMonthFilter_' + currentUser.id, notesMonthFilter);
 
     // Asynchronous backend MongoDB persistence
     syncDataWithBackend();
@@ -296,6 +366,7 @@ async function loadData() {
     activeNoteFilter = 'all';
     expensesSortOrder = 'date-desc';
     personTxSortOrder = 'date-desc';
+    notesMonthFilter = 'all';
     
     // 1. First load from localStorage for instant display
     const e = localStorage.getItem('neonFlux_expenses_' + currentUser.id); 
@@ -309,6 +380,9 @@ async function loadData() {
     
     const cats = localStorage.getItem('neonFlux_noteCats_' + currentUser.id);
     if (cats) userNoteCategories = JSON.parse(cats);
+
+    const nMonth = localStorage.getItem('neonFlux_notesMonthFilter_' + currentUser.id);
+    if (nMonth) notesMonthFilter = nMonth;
 
     // 2. Fetch authoritative state from MongoDB backend
     try {
@@ -325,6 +399,7 @@ async function loadData() {
                     if (data.settings.notesSortOrder) notesSortOrder = data.settings.notesSortOrder;
                     if (data.settings.expensesSortOrder) expensesSortOrder = data.settings.expensesSortOrder;
                     if (data.settings.personTxSortOrder) personTxSortOrder = data.settings.personTxSortOrder;
+                    if (data.settings.notesMonthFilter) notesMonthFilter = data.settings.notesMonthFilter;
                 }
                 updateDbStatus(true, 'MongoDB');
             } else if (data.isNewUser && (expensesData.list.length > 0 || peopleData.length > 0)) {

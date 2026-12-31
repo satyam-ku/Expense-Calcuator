@@ -39,6 +39,67 @@
         </div>
     </div>
 
+    <!-- Self vs Others Summary Card (Normal People & Personal + Myself) -->
+    <div id="selfVsOthersCard" class="glass-card-floating p-5 relative overflow-hidden">
+        <div class="absolute top-0 left-0 w-28 h-28 bg-sky-500 blur-[85px] opacity-10 pointer-events-none"></div>
+        <div class="absolute bottom-0 right-0 w-28 h-28 bg-amber-500 blur-[85px] opacity-10 pointer-events-none"></div>
+        <div class="relative z-10 flex flex-col gap-4">
+            <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2 min-w-0">
+                    <span class="w-8 h-8 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-amber-400 shrink-0">
+                        <i data-lucide="split" class="w-4 h-4"></i>
+                    </span>
+                    <div class="min-w-0">
+                        <h3 class="text-xs font-bold text-white uppercase tracking-widest truncate">Self vs Others</h3>
+                        <p id="svoCurrentMonthLabel" class="text-[10px] text-gray-400 font-mono uppercase tracking-wider">This Month</p>
+                    </div>
+                </div>
+                <button onclick="openSelfVsOthersHistory()" class="text-[10px] text-sky-400 hover:text-white uppercase tracking-widest border border-sky-400/30 bg-sky-500/10 hover:bg-sky-500/20 px-3 py-1.5 rounded-xl font-mono font-bold flex items-center gap-1.5 transition shrink-0">
+                    <i data-lucide="history" class="w-3.5 h-3.5"></i> History
+                </button>
+            </div>
+
+            <div class="grid grid-cols-2 gap-3">
+                <!-- Part 1: Self (Personal + People's Myself) -->
+                <div onclick="openSelfVsOthersHistory('analytics')" class="svo-tile svo-tile-self cursor-pointer">
+                    <div class="flex items-center justify-between gap-1 mb-1.5">
+                        <span class="text-[10px] font-bold uppercase tracking-wider text-amber-400 flex items-center gap-1 truncate">
+                            <i data-lucide="user-check" class="w-3 h-3 shrink-0"></i> Self
+                        </span>
+                        <span id="svoSelfPercent" class="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-400/25 shrink-0">0%</span>
+                    </div>
+                    <p class="text-xl font-mono font-bold text-white tracking-tight">₹<span id="svoSelfSpent">0.00</span></p>
+                    <p id="svoSelfSub" class="text-[10px] text-gray-400 font-mono mt-1 truncate">Personal + Myself</p>
+                </div>
+
+                <!-- Part 2: Gave to Others (Normal People Only) -->
+                <div onclick="openSelfVsOthersHistory('analytics')" class="svo-tile svo-tile-others cursor-pointer">
+                    <div class="flex items-center justify-between gap-1 mb-1.5">
+                        <span class="text-[10px] font-bold uppercase tracking-wider text-sky-400 flex items-center gap-1 truncate">
+                            <i data-lucide="users" class="w-3 h-3 shrink-0"></i> Gave to Others
+                        </span>
+                        <span id="svoOthersPercent" class="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-400/25 shrink-0">0%</span>
+                    </div>
+                    <p class="text-xl font-mono font-bold text-white tracking-tight">₹<span id="svoOthersGave">0.00</span></p>
+                    <p id="svoOthersSub" class="text-[10px] text-gray-400 font-mono mt-1 truncate">Gave • Normal only</p>
+                </div>
+            </div>
+
+            <!-- Proportional Split Bar -->
+            <div class="space-y-1.5">
+                <div class="svo-split-track">
+                    <div id="svoBarSelf" class="svo-split-self" style="width: 0%"></div>
+                    <div id="svoBarOthers" class="svo-split-others" style="width: 0%"></div>
+                </div>
+                <div class="flex justify-between text-[9px] font-mono text-gray-500 uppercase tracking-wider">
+                    <span class="text-amber-400/80">Self</span>
+                    <span id="svoCombinedTotal">Total: ₹0.00</span>
+                    <span class="text-sky-400/80">Gave to Others</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- Quick Add Expense Form Card -->
     <div class="glass-card-floating p-1 relative overflow-hidden group">
         <div class="bg-black/30 rounded-[28px] p-6 text-center">
@@ -98,9 +159,7 @@
         </div>
         <div class="glass-card-floating overflow-hidden min-h-[300px]">
             <div id="expenseList" class="divide-y divide-white/5"></div>
-            <div id="showMoreContainer" class="hidden p-4 text-center border-t border-white/5">
-                <button onclick="toggleShowAllExpenses()" id="btnShowMore" class="text-[10px] text-neonBlue font-bold uppercase tracking-[0.2em] hover:text-white transition-colors">Show More</button>
-            </div>
+            <div id="expensePagination" class="hidden px-4 py-3.5 border-t border-white/10 bg-black/20"></div>
             <div id="emptyState" class="hidden py-20 text-center">
                 <i class="fa-solid fa-box-open text-5xl text-gray-700 mb-3"></i>
                 <p class="text-xs text-gray-500 uppercase tracking-widest font-mono">No Recent Data</p>

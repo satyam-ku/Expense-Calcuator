@@ -172,11 +172,50 @@ function updateViewModeButton() {
     }
 }
 
-// 5. Sort Order Handler
+// 5. Sort Order & Month Filter Handlers
 function changeNotesSortOrder(order) {
     notesSortOrder = order;
     saveAll();
     renderNotes();
+}
+
+function changeNotesMonthFilter(val) {
+    notesMonthFilter = val;
+    saveAll();
+    renderNotes();
+}
+
+function syncNotesMonthFilterDropdown(scopedNotes) {
+    const monthFilterSel = document.getElementById('selectNotesMonthFilter');
+    if (!monthFilterSel) return;
+
+    const currentMonthYear = formatCurrentMonthYear();
+    const counts = new Map();
+    counts.set(currentMonthYear, 0);
+
+    scopedNotes.forEach(n => {
+        const key = extractDateParts(n.date, n.id).monthYearKey;
+        counts.set(key, (counts.get(key) || 0) + 1);
+    });
+
+    // Keep currently selected month visible even if count is 0 in this folder
+    if (notesMonthFilter !== 'all' && notesMonthFilter !== 'current' && !counts.has(notesMonthFilter)) {
+        counts.set(notesMonthFilter, 0);
+    }
+
+    const sortedMonths = Array.from(counts.keys()).sort(compareMonthYearDesc);
+    const curCount = counts.get(currentMonthYear) || 0;
+
+    let optionsHtml = `<option value="all" ${notesMonthFilter === 'all' ? 'selected' : ''} class="bg-black">All Months (${scopedNotes.length})</option>`;
+    optionsHtml += `<option value="current" ${notesMonthFilter === 'current' ? 'selected' : ''} class="bg-black">This Month - ${currentMonthYear} (${curCount})</option>`;
+
+    sortedMonths.forEach(mKey => {
+        if (mKey !== currentMonthYear) {
+            optionsHtml += `<option value="${mKey}" ${notesMonthFilter === mKey ? 'selected' : ''} class="bg-black">${mKey} (${counts.get(mKey) || 0})</option>`;
+        }
+    });
+
+    monthFilterSel.innerHTML = optionsHtml;
 }
 
 // 6. Main Notes Grid / List Rendering Engine
@@ -202,7 +241,7 @@ function renderNotes() {
     
     grid.innerHTML = '';
 
-    // Filter Logic
+    // Filter Logic (folder / category scope)
     let filtered = [...notesData];
     
     if (activeNoteFilter === 'all') {
@@ -216,6 +255,17 @@ function renderNotes() {
     } else {
         // Specific Category Filter
         filtered = filtered.filter(n => n.category === activeNoteFilter && !n.isTrashed && !n.isArchived);
+    }
+
+    // Populate month dropdown counts from current folder/category scope
+    syncNotesMonthFilterDropdown(filtered);
+
+    // Month Filter
+    const currentMonthYear = formatCurrentMonthYear();
+    if (notesMonthFilter === 'current') {
+        filtered = filtered.filter(n => isItemInMonthYear(n, currentMonthYear));
+    } else if (notesMonthFilter !== 'all') {
+        filtered = filtered.filter(n => isItemInMonthYear(n, notesMonthFilter));
     }
 
     // Search Query Filter
@@ -267,7 +317,15 @@ function renderNotes() {
                     textEl.innerText = "No Favorite Notes";
                 } else {
                     iconEl.className = "fa-solid fa-note-sticky text-3xl text-gray-600";
-                    textEl.innerText = query ? "No Match Found" : "No Notes Available";
+                    if (query) {
+                        textEl.innerText = "No Match Found";
+                    } else if (notesMonthFilter === 'current') {
+                        textEl.innerText = `No Notes in ${currentMonthYear}`;
+                    } else if (notesMonthFilter !== 'all') {
+                        textEl.innerText = `No Notes in ${notesMonthFilter}`;
+                    } else {
+                        textEl.innerText = "No Notes Available";
+                    }
                 }
             }
         }

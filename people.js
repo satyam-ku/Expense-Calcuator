@@ -237,6 +237,7 @@ function openPersonDetails(id) {
     
     const searchInput = document.getElementById('personTxSearch');
     if (searchInput) searchInput.value = ''; 
+    personTxCurrentPage = 1;
     
     renderPersonDetailsInternal(p);
     
@@ -255,15 +256,29 @@ function closePersonDetails() {
 }
 
 function filterPersonTransactions() {
+    personTxCurrentPage = 1;
     const p = peopleData.find(x => x.id === activePersonId); 
     if (p) renderPersonDetailsInternal(p);
 }
 
 function changePersonTxSortOrder(order) {
     personTxSortOrder = order;
+    personTxCurrentPage = 1;
     saveAll();
     const p = peopleData.find(x => x.id === activePersonId);
     if (p) renderPersonDetailsInternal(p);
+}
+
+function goToPersonTxPage(page) {
+    const parsed = parseInt(page);
+    if (isNaN(parsed) || parsed < 1) return;
+    personTxCurrentPage = parsed;
+    const p = peopleData.find(x => x.id === activePersonId);
+    if (p) renderPersonDetailsInternal(p);
+    const list = document.getElementById('personHistoryList');
+    if (list && typeof list.scrollIntoView === 'function') {
+        list.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
 }
 
 function renderPersonDetailsInternal(p) {
@@ -281,8 +296,13 @@ function renderPersonDetailsInternal(p) {
     if (groupCard) groupCard.classList.add('hidden');
     
     const list = document.getElementById('personHistoryList'); 
+    const paginationEl = document.getElementById('personTxPagination');
     if (!list) return;
     list.innerHTML = '';
+    if (paginationEl) {
+        paginationEl.classList.add('hidden');
+        paginationEl.innerHTML = '';
+    }
 
     if (p.isGroup) {
         if (groupCard) groupCard.classList.remove('hidden'); 
@@ -365,18 +385,28 @@ function renderPersonDetailsInternal(p) {
         return (tB - tA) || (b.id - a.id);
     });
 
-    filteredTx.forEach(t => {
+    const totalPages = Math.max(1, Math.ceil(filteredTx.length / TX_PAGE_SIZE));
+    if (personTxCurrentPage > totalPages) personTxCurrentPage = totalPages;
+    if (personTxCurrentPage < 1) personTxCurrentPage = 1;
+    const offset = (personTxCurrentPage - 1) * TX_PAGE_SIZE;
+    const displayTx = filteredTx.slice(offset, offset + TX_PAGE_SIZE);
+
+    displayTx.forEach(t => {
         const isGave = t.type === 'GAVE';
         list.innerHTML += `<div class="bg-white/5 p-5 rounded-2xl flex justify-between items-center border border-white/10 animate-slide-up"><div class="flex items-center gap-4"><div class="text-center bg-white/10 px-3 py-1.5 rounded-xl border border-white/10 w-auto min-w-[65px]"><p class="text-xs font-black text-white uppercase leading-tight font-mono">${t.date}</p></div><div><p class="text-sm font-bold text-gray-200">${t.desc || (isGave ? 'Sent Cash' : 'Received')}</p><p class="text-[10px] font-bold ${isGave ? 'text-neonBlue' : 'text-red-400'} uppercase font-mono">${t.type}</p></div></div><div class="text-right"><p class="text-base font-mono font-bold text-white">₹${formatMoney(t.amount)}</p><div class="flex gap-2 justify-end mt-1"><button onclick="openEditTxModal('ledger', ${t.id})" class="text-[10px] text-neonBlue hover:text-white transition-colors">EDIT</button><span class="text-[10px] text-gray-700">|</span><button onclick="delTx(${t.id})" class="text-[10px] text-gray-600 hover:text-red-500">DEL</button></div></div></div>`;
     });
     
     if (filteredTx.length === 0) {
         list.innerHTML = `<p class="text-center text-xs text-gray-500 font-mono py-6 uppercase tracking-widest">${searchQuery ? 'No Match Found' : 'No Transactions for Selected Period'}</p>`;
+    } else if (paginationEl) {
+        paginationEl.innerHTML = buildPaginationHTML(personTxCurrentPage, filteredTx.length, TX_PAGE_SIZE, 'goToPersonTxPage');
+        paginationEl.classList.remove('hidden');
     }
 }
 
 function togglePersonTxMonthFilter() {
     personTxMonthFilter = (personTxMonthFilter === 'all') ? 'current' : 'all';
+    personTxCurrentPage = 1;
     const btn = document.getElementById('btnTogglePersonTxFilter');
     if (btn) {
         btn.innerText = personTxMonthFilter === 'all' ? 'Showing: All' : 'Showing: Month';
@@ -475,6 +505,7 @@ async function clearPersonHistory() {
     if (p.isGroup) return alert("Cannot clear group history directly.");
     if (await customConfirm("Clear History", `Delete all transactions with ${p.name}?`)) {
         p.transactions = []; 
+        personTxCurrentPage = 1;
         saveAll(); 
         renderPersonDetailsInternal(p);
     }
@@ -556,6 +587,7 @@ function submitPersonTx() {
     }
     
     saveAll(); 
+    personTxCurrentPage = 1;
     closeTxModal(); 
     renderPersonDetailsInternal(p); 
     if (location.hash.startsWith('#/expenses')) renderExpenses();

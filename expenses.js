@@ -152,28 +152,42 @@ function addExpense() {
     
     nameEl.value = ''; 
     amtEl.value = '';
+    expensesCurrentPage = 1;
     saveAll(); 
     renderExpenses();
 }
 
 function filterExpenses() {
+    expensesCurrentPage = 1;
     renderExpenses();
 }
 
 function changeExpensesSortOrder(order) {
     expensesSortOrder = order;
+    expensesCurrentPage = 1;
     saveAll();
     renderExpenses();
 }
 
 function changeExpensesMonthFilter(val) {
     expensesMonthFilter = val;
+    expensesCurrentPage = 1;
     renderExpenses();
 }
 
-function toggleShowAllExpenses() {
-    showAllExpenses = !showAllExpenses;
+function goToExpensesPage(page) {
+    const parsed = parseInt(page);
+    if (isNaN(parsed) || parsed < 1) return;
+    expensesCurrentPage = parsed;
     renderExpenses();
+    const listEl = document.getElementById('expenseList');
+    if (listEl && typeof listEl.scrollIntoView === 'function') {
+        listEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+}
+
+function toggleShowAllExpenses() {
+    goToExpensesPage(expensesCurrentPage + 1);
 }
 
 function renderExpenses() {
@@ -262,8 +276,7 @@ function renderExpenses() {
     const listEl = document.getElementById('expenseList');
     if (!listEl) return;
     
-    const showMoreContainer = document.getElementById('showMoreContainer');
-    const btnShowMore = document.getElementById('btnShowMore');
+    const paginationEl = document.getElementById('expensePagination');
     const emptyState = document.getElementById('emptyState');
     
     listEl.innerHTML = '';
@@ -274,11 +287,18 @@ function renderExpenses() {
             const pEl = emptyState.querySelector('p');
             if (pEl) pEl.innerText = query ? "No Match Found" : "No Recent Data";
         }
-        if (showMoreContainer) showMoreContainer.classList.add('hidden');
+        if (paginationEl) {
+            paginationEl.classList.add('hidden');
+            paginationEl.innerHTML = '';
+        }
     } else {
         if (emptyState) emptyState.classList.add('hidden');
         
-        const displayList = showAllExpenses ? filtered : filtered.slice(0, 10);
+        const totalPages = Math.max(1, Math.ceil(filtered.length / TX_PAGE_SIZE));
+        if (expensesCurrentPage > totalPages) expensesCurrentPage = totalPages;
+        if (expensesCurrentPage < 1) expensesCurrentPage = 1;
+        const offset = (expensesCurrentPage - 1) * TX_PAGE_SIZE;
+        const displayList = filtered.slice(offset, offset + TX_PAGE_SIZE);
         
         displayList.forEach(item => {
             listEl.innerHTML += `
@@ -303,15 +323,16 @@ function renderExpenses() {
                 </div>`;
         });
 
-        if (filtered.length > 10) {
-            if (showMoreContainer) showMoreContainer.classList.remove('hidden');
-            if (btnShowMore) btnShowMore.innerText = showAllExpenses ? "Show Less" : "Show More";
-        } else {
-            if (showMoreContainer) showMoreContainer.classList.add('hidden');
+        if (paginationEl) {
+            paginationEl.innerHTML = buildPaginationHTML(expensesCurrentPage, filtered.length, TX_PAGE_SIZE, 'goToExpensesPage');
+            paginationEl.classList.remove('hidden');
         }
     }
     if (window.lucide && typeof window.lucide.createIcons === 'function') {
         window.lucide.createIcons();
+    }
+    if (typeof renderSelfVsOthersSummary === 'function') {
+        renderSelfVsOthersSummary();
     }
 }
 
@@ -890,7 +911,669 @@ async function deleteExpense(id) {
 async function resetExpenses() { 
     if (await customConfirm("Clear Log", "Wipe all expenses for this month?")) { 
         expensesData.list = []; 
+        expensesCurrentPage = 1;
         saveAll(); 
         renderExpenses(); 
     } 
 }
+
+// ==========================================================================
+// Self vs Others (Normal People & Personal + Myself) Summary, History & Analytics
+// ==========================================================================
+
+let svoActiveTab = 'analytics'; // 'analytics' | 'history'
+let svoAnalyticsScope = 'current'; // 'current' | 'all' | 'MMM YYYY'
+
+function escapeSvoHtml(str) {
+    return String(str == null ? '' : str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function isNormalLedgerPerson(p) {
+    return Boolean(p && !p.isGroup && !p.isGeneral && p.id !== 'myself' && (!p.interestMode || p.interestMode === 'none'));
+}
+
+function getAllSelfVsOthersMonthKeys() {
+    const keys = new Set();
+    keys.add(formatCurrentMonthYear());
+
+    if (expensesData && Array.isArray(expensesData.list)) {
+        expensesData.list.forEach(item => {
+            keys.add(extractDateParts(item.date, item.id).monthYearKey);
+        });
+    }
+
+    if (expensesData && expensesData.historyStats) {
+        Object.keys(expensesData.historyStats).forEach(k => {
+            const p = parseMonthYearKey(k);
+            keys.add(`${p.month} ${p.year}`);
+        });
+    }
+
+    if (Array.isArray(peopleData)) {
+        peopleData.forEach(p => {
+            if ((p.id === 'myself' || isNormalLedgerPerson(p)) && Array.isArray(p.transactions)) {
+                p.transactions.forEach(t => {
+                    keys.add(extractDateParts(t.date, t.id).monthYearKey);
+                });
+            }
+        });
+    }
+
+    return Array.from(keys).sort(compareMonthYearDesc);
+}
+
+function calculateSelfVsOthersStats(scope = 'current') {
+    const currentMonthYear = formatCurrentMonthYear();
+    const effectiveScope = scope === 'current' ? currentMonthYear : scope;
+    const isAllTime = effectiveScope === 'all';
+
+    const matchesScope = (item) => isAllTime || isItemInMonthYear(item, effectiveScope);
+
+    const people = Array.isArray(peopleData) ? peopleData : [];
+    const expenses = (expensesData && Array.isArray(expensesData.list)) ? expensesData.list : [];
+
+    const myselfPerson = people.find(p => p.id === 'myself');
+    const myselfNameLower = (myselfPerson && myselfPerson.name ? myselfPerson.name : 'Myself').trim().toLowerCase();
+
+    const normalPeople = people.filter(isNormalLedgerPerson);
+    const normalNames = new Set(normalPeople.map(p => (p.name || '').trim().toLowerCase()));
+    const groupNames = new Set(people.filter(p => p && p.isGroup).map(p => (p.name || '').trim().toLowerCase()));
+
+    let othersGave = 0;
+    let othersGot = 0;
+    let othersGaveCount = 0;
+    let othersGotCount = 0;
+    const personBreakdownMap = new Map();
+
+    normalPeople.forEach(p => {
+        let pGave = 0;
+        let pGot = 0;
+        let pGaveCount = 0;
+        let pGotCount = 0;
+        (p.transactions || []).forEach(t => {
+            if (!matchesScope(t)) return;
+            const amt = parseFloat(t.amount) || 0;
+            if (t.type === 'GAVE') {
+                pGave += amt;
+                pGaveCount += 1;
+                othersGave += amt;
+                othersGaveCount += 1;
+            } else if (t.type === 'GOT') {
+                pGot += amt;
+                pGotCount += 1;
+                othersGot += amt;
+                othersGotCount += 1;
+            }
+        });
+        if (pGave > 0 || pGot > 0) {
+            personBreakdownMap.set(p.id, {
+                id: p.id,
+                name: p.name,
+                gave: pGave,
+                got: pGot,
+                net: pGave - pGot,
+                gaveCount: pGaveCount,
+                gotCount: pGotCount
+            });
+        }
+    });
+
+    let myselfGave = 0;
+    let myselfGot = 0;
+    let myselfGaveCount = 0;
+    let myselfGotCount = 0;
+    if (myselfPerson && Array.isArray(myselfPerson.transactions)) {
+        myselfPerson.transactions.forEach(t => {
+            if (!matchesScope(t)) return;
+            const amt = parseFloat(t.amount) || 0;
+            if (t.type === 'GAVE') {
+                myselfGave += amt;
+                myselfGaveCount += 1;
+            } else if (t.type === 'GOT') {
+                myselfGot += amt;
+                myselfGotCount += 1;
+            }
+        });
+    }
+
+    let directPersonal = 0;
+    let directPersonalCount = 0;
+    let unlinkedTransfers = 0;
+    let unlinkedTransferCount = 0;
+
+    expenses.forEach(item => {
+        if (!matchesScope(item)) return;
+        const amt = parseFloat(item.amount) || 0;
+        const isMirror = item.icon === 'fa-money-bill-transfer' && /^subtracted from /i.test(item.name || '');
+
+        if (isMirror) {
+            const target = (item.name || '').replace(/^subtracted from /i, '').trim().toLowerCase();
+            if (target === 'myself' || target === myselfNameLower || normalNames.has(target) || groupNames.has(target)) {
+                // Already accounted for through People tab ledgers (Myself, Normal, or Group split members)
+                return;
+            }
+            // Orphaned transfer entry (e.g. ledger was deleted later)
+            unlinkedTransfers += amt;
+            unlinkedTransferCount += 1;
+            return;
+        }
+
+        directPersonal += amt;
+        directPersonalCount += 1;
+    });
+
+    const selfSpent = directPersonal + myselfGave;
+    const othersNet = othersGave - othersGot;
+    const combinedTotal = selfSpent + othersGave;
+    const selfPercent = combinedTotal > 0 ? (selfSpent / combinedTotal) * 100 : 0;
+    const othersPercent = combinedTotal > 0 ? (othersGave / combinedTotal) * 100 : 0;
+
+    const normalBreakdown = Array.from(personBreakdownMap.values())
+        .sort((a, b) => (b.gave - a.gave) || (b.got - a.got));
+
+    return {
+        scope: effectiveScope,
+        isAllTime,
+        othersGave,
+        othersGot,
+        othersNet,
+        othersGaveCount,
+        othersGotCount,
+        normalPeopleCount: normalBreakdown.filter(p => p.gave > 0).length,
+        normalBreakdown,
+        myselfGave,
+        myselfGot,
+        myselfGaveCount,
+        myselfGotCount,
+        directPersonal,
+        directPersonalCount,
+        selfSpent,
+        combinedTotal,
+        selfPercent,
+        othersPercent,
+        unlinkedTransfers,
+        unlinkedTransferCount
+    };
+}
+
+function renderSelfVsOthersSummary() {
+    const card = document.getElementById('selfVsOthersCard');
+    if (!card) return;
+
+    const currentMonthYear = formatCurrentMonthYear();
+    const stats = calculateSelfVsOthersStats(currentMonthYear);
+
+    const monthLabel = document.getElementById('svoCurrentMonthLabel');
+    if (monthLabel) monthLabel.innerText = currentMonthYear;
+
+    const othersAmtEl = document.getElementById('svoOthersGave');
+    if (othersAmtEl) othersAmtEl.innerText = formatMoney(stats.othersGave);
+
+    const othersPctEl = document.getElementById('svoOthersPercent');
+    if (othersPctEl) othersPctEl.innerText = `${Math.round(stats.othersPercent)}%`;
+
+    const othersSubEl = document.getElementById('svoOthersSub');
+    if (othersSubEl) {
+        if (stats.othersGot > 0) {
+            othersSubEl.innerText = `Got: ₹${formatMoney(stats.othersGot)} • Net: ₹${formatMoney(stats.othersNet)}`;
+        } else if (stats.normalPeopleCount > 0) {
+            othersSubEl.innerText = `${stats.normalPeopleCount} normal ${stats.normalPeopleCount === 1 ? 'person' : 'people'}`;
+        } else {
+            othersSubEl.innerText = 'Gave • Normal only';
+        }
+    }
+
+    const selfAmtEl = document.getElementById('svoSelfSpent');
+    if (selfAmtEl) selfAmtEl.innerText = formatMoney(stats.selfSpent);
+
+    const selfPctEl = document.getElementById('svoSelfPercent');
+    if (selfPctEl) selfPctEl.innerText = `${Math.round(stats.selfPercent)}%`;
+
+    const selfSubEl = document.getElementById('svoSelfSub');
+    if (selfSubEl) {
+        selfSubEl.innerText = `Personal: ₹${formatMoney(stats.directPersonal)} + Myself: ₹${formatMoney(stats.myselfGave)}`;
+    }
+
+    const barOthers = document.getElementById('svoBarOthers');
+    const barSelf = document.getElementById('svoBarSelf');
+    if (barOthers) barOthers.style.width = `${stats.othersPercent.toFixed(1)}%`;
+    if (barSelf) barSelf.style.width = `${stats.selfPercent.toFixed(1)}%`;
+
+    const combinedEl = document.getElementById('svoCombinedTotal');
+    if (combinedEl) combinedEl.innerText = `Total: ₹${formatMoney(stats.combinedTotal)}`;
+}
+
+function openSelfVsOthersHistory(defaultTab = 'history', monthKey = null) {
+    svoActiveTab = defaultTab === 'analytics' ? 'analytics' : 'history';
+    if (monthKey) {
+        svoAnalyticsScope = monthKey === formatCurrentMonthYear() ? 'current' : monthKey;
+    } else if (!svoAnalyticsScope) {
+        svoAnalyticsScope = 'current';
+    }
+    renderSelfVsOthersModal();
+    const modal = document.getElementById('selfVsOthersModal');
+    if (modal) modal.classList.remove('hidden');
+}
+
+function closeSelfVsOthersHistory() {
+    const modal = document.getElementById('selfVsOthersModal');
+    if (modal) modal.classList.add('hidden');
+}
+
+function switchSvoTab(tab) {
+    svoActiveTab = tab;
+    renderSelfVsOthersModal();
+}
+
+function changeSvoAnalyticsMonth(val) {
+    svoAnalyticsScope = val;
+    renderSelfVsOthersModal();
+}
+
+function viewSvoMonthAnalytics(monthKey) {
+    const currentMonthYear = formatCurrentMonthYear();
+    svoAnalyticsScope = monthKey === currentMonthYear ? 'current' : monthKey;
+    svoActiveTab = 'analytics';
+    renderSelfVsOthersModal();
+}
+
+function toggleSvoHistoryMonth(safeKey) {
+    const content = document.getElementById(`svo-hist-${safeKey}`);
+    const icon = document.getElementById(`svo-icon-${safeKey}`);
+    if (!content) return;
+    const isHidden = content.classList.contains('hidden');
+    if (isHidden) {
+        content.classList.remove('hidden');
+        if (icon) icon.style.transform = 'rotate(180deg)';
+    } else {
+        content.classList.add('hidden');
+        if (icon) icon.style.transform = 'rotate(0deg)';
+    }
+}
+
+function renderSelfVsOthersModal() {
+    const body = document.getElementById('selfVsOthersModalBody');
+    if (!body) return;
+
+    const currentMonthYear = formatCurrentMonthYear();
+    const allMonthKeys = getAllSelfVsOthersMonthKeys();
+
+    const navHtml = `
+        <div class="flex gap-2 bg-white/5 p-1 rounded-xl border border-white/10">
+            <button onclick="switchSvoTab('analytics')" class="flex-1 py-2 rounded-lg text-xs font-bold uppercase tracking-wider transition-colors ${svoActiveTab === 'analytics' ? 'bg-amber-500 text-black shadow-[0_0_10px_rgba(245,166,35,0.3)]' : 'text-gray-400 hover:text-white'}">Analytics</button>
+            <button onclick="switchSvoTab('history')" class="flex-1 py-2 rounded-lg text-xs font-bold uppercase tracking-wider transition-colors ${svoActiveTab === 'history' ? 'bg-sky-400 text-black shadow-[0_0_10px_rgba(56,189,248,0.3)]' : 'text-gray-400 hover:text-white'}">Monthly History</button>
+        </div>
+    `;
+
+    if (svoActiveTab === 'analytics') {
+        const stats = calculateSelfVsOthersStats(svoAnalyticsScope);
+
+        let monthOptionsHtml = `<option value="current" ${svoAnalyticsScope === 'current' ? 'selected' : ''} class="bg-black">Current Month (${currentMonthYear})</option>`;
+        monthOptionsHtml += `<option value="all" ${svoAnalyticsScope === 'all' ? 'selected' : ''} class="bg-black">All Time</option>`;
+        allMonthKeys.forEach(mKey => {
+            if (mKey !== currentMonthYear) {
+                monthOptionsHtml += `<option value="${escapeSvoHtml(mKey)}" ${svoAnalyticsScope === mKey ? 'selected' : ''} class="bg-black">${escapeSvoHtml(mKey)}</option>`;
+            }
+        });
+
+        const filterBarHtml = `
+            <div class="flex items-center justify-between gap-2 bg-white/5 p-2.5 rounded-xl border border-white/10">
+                <span class="text-[10px] text-gray-400 uppercase tracking-widest font-mono font-bold pl-1 flex items-center gap-1">
+                    <i data-lucide="calendar" class="w-3.5 h-3.5 text-amber-400"></i> Period:
+                </span>
+                <select onchange="changeSvoAnalyticsMonth(this.value)" class="bg-black border border-white/10 rounded-lg px-2.5 py-1 text-xs text-amber-300 font-mono focus:outline-none flex-1 max-w-[210px]">
+                    ${monthOptionsHtml}
+                </select>
+            </div>
+        `;
+
+        if (stats.combinedTotal <= 0 && stats.othersGot <= 0 && stats.myselfGot <= 0 && stats.unlinkedTransfers <= 0) {
+            body.innerHTML = navHtml + filterBarHtml + `
+                <div class="py-12 text-center">
+                    <i class="fa-solid fa-chart-pie text-4xl text-gray-700 mb-3"></i>
+                    <p class="text-xs text-gray-500 uppercase tracking-widest font-mono">No Self or Normal Ledger Data For Period</p>
+                </div>
+            `;
+            if (window.lucide && typeof window.lucide.createIcons === 'function') window.lucide.createIcons();
+            return;
+        }
+
+        // 3D Doughnut comparing Direct Personal (amber), Myself Ledger (mint), Others Normal (sky)
+        const totalForChart = stats.directPersonal + stats.myselfGave + stats.othersGave;
+        const segments = [
+            { label: 'Personal', value: stats.directPersonal, color: '#f5a623' },
+            { label: 'Myself', value: stats.myselfGave, color: '#4ade80' },
+            { label: 'Others', value: stats.othersGave, color: '#38bdf8' }
+        ].filter(s => s.value > 0);
+
+        let conicStops = [];
+        let degAcc = 0;
+        segments.forEach(seg => {
+            const deg = totalForChart > 0 ? (seg.value / totalForChart) * 360 : 0;
+            conicStops.push(`${seg.color} ${degAcc.toFixed(1)}deg ${(degAcc + deg).toFixed(1)}deg`);
+            degAcc += deg;
+        });
+        const ringStyle = conicStops.length > 0
+            ? `background: conic-gradient(${conicStops.join(', ')});`
+            : `background: rgba(255,255,255,0.08);`;
+
+        const dominantLabel = stats.selfSpent >= stats.othersGave
+            ? `Self ${stats.selfPercent.toFixed(0)}%`
+            : `Gave to Others ${stats.othersPercent.toFixed(0)}%`;
+        const dominantClass = stats.selfSpent >= stats.othersGave ? 'text-amber-400 border-amber-400/25' : 'text-sky-400 border-sky-400/25';
+
+        const doughnutHtml = `
+            <div class="doughnut-3d-wrapper">
+                <div class="doughnut-3d-ring" style="${ringStyle}"></div>
+                <div class="doughnut-3d-center">
+                    <span class="text-[9px] text-gray-400 uppercase tracking-widest font-bold">Combined</span>
+                    <span class="text-base font-bold font-mono text-white mt-0.5">₹${formatMoney(stats.combinedTotal)}</span>
+                    <span class="text-[9px] font-bold uppercase tracking-wider mt-1 px-2 py-0.5 rounded-full bg-white/5 border ${dominantClass}">
+                        ${dominantLabel}
+                    </span>
+                </div>
+            </div>
+        `;
+
+        const kpiHtml = `
+            <div class="grid grid-cols-3 gap-2">
+                <div class="bg-white/5 border border-amber-400/20 rounded-2xl p-3 text-center">
+                    <p class="text-[9px] text-amber-400 uppercase font-mono font-bold">Self</p>
+                    <p class="text-xs font-mono font-bold text-white mt-1">₹${formatMoney(stats.selfSpent)}</p>
+                    <p class="text-[9px] text-gray-500 font-mono mt-0.5">${stats.selfPercent.toFixed(1)}%</p>
+                </div>
+                <div class="bg-white/5 border border-sky-400/20 rounded-2xl p-3 text-center">
+                    <p class="text-[9px] text-sky-400 uppercase font-mono font-bold">Gave to Others</p>
+                    <p class="text-xs font-mono font-bold text-white mt-1">₹${formatMoney(stats.othersGave)}</p>
+                    <p class="text-[9px] text-gray-500 font-mono mt-0.5">${stats.othersPercent.toFixed(1)}%</p>
+                </div>
+                <div class="bg-white/5 border border-white/10 rounded-2xl p-3 text-center">
+                    <p class="text-[9px] text-gray-400 uppercase font-mono font-bold">Net Owed</p>
+                    <p class="text-xs font-mono font-bold ${stats.othersNet > 0 ? 'text-sky-300' : (stats.othersNet < 0 ? 'text-red-400' : 'text-gray-300')} mt-1">${stats.othersNet < 0 ? '-' : ''}₹${formatMoney(Math.abs(stats.othersNet))}</p>
+                    <p class="text-[9px] text-gray-500 font-mono mt-0.5">Got ₹${formatMoney(stats.othersGot)}</p>
+                </div>
+            </div>
+        `;
+
+        const directPct = stats.combinedTotal > 0 ? (stats.directPersonal / stats.combinedTotal) * 100 : 0;
+        const myselfPct = stats.combinedTotal > 0 ? (stats.myselfGave / stats.combinedTotal) * 100 : 0;
+
+        const sourceCardsHtml = `
+            <div class="slice-bars-wrapper">
+                <div class="slice-bar-card">
+                    <div class="slice-bar-header">
+                        <div class="slice-bar-info">
+                            <div class="slice-bar-icon" style="color: #f5a623; border-color: #f5a62333; background: #f5a62315;">
+                                <i class="fa-solid fa-wallet"></i>
+                            </div>
+                            <div>
+                                <span class="slice-bar-title">Personal Expenses</span>
+                                <div class="text-[9px] text-gray-500 font-mono">${stats.directPersonalCount} expense${stats.directPersonalCount === 1 ? '' : 's'} (excl. ledger mirrors)</div>
+                            </div>
+                        </div>
+                        <div class="text-right">
+                            <div class="slice-bar-amount">₹${formatMoney(stats.directPersonal)}</div>
+                            <span class="slice-bar-badge" style="color: #f5a623; border-color: #f5a62340;">${directPct.toFixed(1)}%</span>
+                        </div>
+                    </div>
+                    <div class="slice-bar-track">
+                        <div class="slice-bar-fill" style="width: ${stats.directPersonal > 0 ? Math.max(2, directPct) : 0}%; background: #f5a623; box-shadow: 0 0 10px #f5a62380;"></div>
+                    </div>
+                </div>
+
+                <div class="slice-bar-card">
+                    <div class="slice-bar-header">
+                        <div class="slice-bar-info">
+                            <div class="slice-bar-icon" style="color: #4ade80; border-color: #4ade8033; background: #4ade8015;">
+                                <i class="fa-solid fa-user"></i>
+                            </div>
+                            <div>
+                                <span class="slice-bar-title">Myself Ledger</span>
+                                <div class="text-[9px] text-gray-500 font-mono">${stats.myselfGaveCount} gave${stats.myselfGot > 0 ? ` • Got ₹${formatMoney(stats.myselfGot)}` : ''}</div>
+                            </div>
+                        </div>
+                        <div class="text-right">
+                            <div class="slice-bar-amount">₹${formatMoney(stats.myselfGave)}</div>
+                            <span class="slice-bar-badge" style="color: #4ade80; border-color: #4ade8040;">${myselfPct.toFixed(1)}%</span>
+                        </div>
+                    </div>
+                    <div class="slice-bar-track">
+                        <div class="slice-bar-fill" style="width: ${stats.myselfGave > 0 ? Math.max(2, myselfPct) : 0}%; background: #4ade80; box-shadow: 0 0 10px #4ade8080;"></div>
+                    </div>
+                </div>
+
+                <div class="slice-bar-card">
+                    <div class="slice-bar-header">
+                        <div class="slice-bar-info">
+                            <div class="slice-bar-icon" style="color: #38bdf8; border-color: #38bdf833; background: #38bdf815;">
+                                <i class="fa-solid fa-users"></i>
+                            </div>
+                            <div>
+                                <span class="slice-bar-title">Gave to Others</span>
+                                <div class="text-[9px] text-gray-500 font-mono">${stats.othersGaveCount} gave • ${stats.normalPeopleCount} active</div>
+                            </div>
+                        </div>
+                        <div class="text-right">
+                            <div class="slice-bar-amount">₹${formatMoney(stats.othersGave)}</div>
+                            <span class="slice-bar-badge" style="color: #38bdf8; border-color: #38bdf840;">${stats.othersPercent.toFixed(1)}%</span>
+                        </div>
+                    </div>
+                    <div class="slice-bar-track">
+                        <div class="slice-bar-fill" style="width: ${stats.othersGave > 0 ? Math.max(2, stats.othersPercent) : 0}%; background: #38bdf8; box-shadow: 0 0 10px #38bdf880;"></div>
+                    </div>
+                </div>
+            </div>
+        `;
+
+        // Per-person Normal breakdown
+        let peopleListHtml = '';
+        if (stats.normalBreakdown.length > 0) {
+            peopleListHtml = `
+                <div class="bg-white/5 border border-white/10 rounded-2xl p-4 space-y-3">
+                    <div class="flex justify-between items-center">
+                        <h4 class="text-[10px] font-bold uppercase tracking-widest text-sky-400 font-mono">Normal People Breakdown</h4>
+                        <span class="text-[9px] text-gray-500 font-mono">${stats.normalBreakdown.length} ${stats.normalBreakdown.length === 1 ? 'person' : 'people'}</span>
+                    </div>
+                    <div class="space-y-2.5">
+                        ${stats.normalBreakdown.map(p => {
+                            const share = stats.othersGave > 0 ? (p.gave / stats.othersGave) * 100 : 0;
+                            return `
+                                <div class="space-y-1">
+                                    <div class="flex justify-between items-center text-xs">
+                                        <span class="text-gray-200 font-semibold truncate pr-2">${escapeSvoHtml(p.name)}</span>
+                                        <div class="text-right font-mono shrink-0">
+                                            <span class="text-sky-300 font-bold">₹${formatMoney(p.gave)}</span>
+                                            <span class="text-[9px] text-gray-500 ml-1">(${share.toFixed(0)}%)</span>
+                                        </div>
+                                    </div>
+                                    <div class="w-full h-1.5 bg-white/5 rounded-full overflow-hidden">
+                                        <div class="h-full rounded-full" style="width: ${p.gave > 0 ? Math.max(2, share) : 0}%; background: #38bdf8;"></div>
+                                    </div>
+                                    <div class="flex justify-between text-[9px] font-mono text-gray-500">
+                                        <span>Got: ₹${formatMoney(p.got)}</span>
+                                        <span class="${p.net > 0 ? 'text-sky-400/80' : (p.net < 0 ? 'text-red-400/80' : 'text-gray-500')}">Net: ${p.net < 0 ? '-' : ''}₹${formatMoney(Math.abs(p.net))}</span>
+                                    </div>
+                                </div>
+                            `;
+                        }).join('')}
+                    </div>
+                </div>
+            `;
+        }
+
+        // Up to 6-month trend comparison chart
+        const trendMonthKeys = allMonthKeys.slice(0, 6).reverse();
+        let trendHtml = '';
+        if (trendMonthKeys.length >= 2) {
+            const trendStats = trendMonthKeys.map(mKey => {
+                const s = calculateSelfVsOthersStats(mKey);
+                const parsed = parseMonthYearKey(mKey);
+                return { mKey, shortLabel: `${parsed.month}`, yearShort: String(parsed.year).slice(-2), self: s.selfSpent, others: s.othersGave };
+            });
+            const maxVal = Math.max(1, ...trendStats.flatMap(t => [t.self, t.others]));
+            trendHtml = `
+                <div class="bg-white/5 border border-white/10 rounded-2xl p-4">
+                    <div class="flex items-center justify-between mb-1">
+                        <h4 class="text-[10px] font-bold uppercase tracking-widest text-gray-300 font-mono">Monthly Trend</h4>
+                        <div class="flex items-center gap-3 text-[9px] font-mono text-gray-400">
+                            <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-sm bg-amber-400 inline-block"></span>Self</span>
+                            <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-sm bg-sky-400 inline-block"></span>Gave to Others</span>
+                        </div>
+                    </div>
+                    <div class="svo-trend-grid">
+                        ${trendStats.map(t => {
+                            const oHeight = Math.round((t.others / maxVal) * 72);
+                            const sHeight = Math.round((t.self / maxVal) * 72);
+                            const isSelected = (svoAnalyticsScope === 'current' && t.mKey === currentMonthYear) || svoAnalyticsScope === t.mKey;
+                            return `
+                                <div onclick="viewSvoMonthAnalytics('${escapeSvoHtml(t.mKey)}')" class="svo-trend-col" title="${escapeSvoHtml(t.mKey)} — Self: ₹${formatMoney(t.self)}, Gave to Others: ₹${formatMoney(t.others)}">
+                                    <div class="svo-trend-bars">
+                                        <div class="svo-trend-bar" style="height: ${t.self > 0 ? Math.max(4, sHeight) : 2}px; background: #f5a623; opacity: ${t.self > 0 ? 1 : 0.2};"></div>
+                                        <div class="svo-trend-bar" style="height: ${t.others > 0 ? Math.max(4, oHeight) : 2}px; background: #38bdf8; opacity: ${t.others > 0 ? 1 : 0.2};"></div>
+                                    </div>
+                                    <span class="text-[9px] font-mono uppercase ${isSelected ? 'text-amber-400 font-bold' : 'text-gray-500'}">${escapeSvoHtml(t.shortLabel)}</span>
+                                </div>
+                            `;
+                        }).join('')}
+                    </div>
+                </div>
+            `;
+        }
+
+        const noteHtml = stats.unlinkedTransfers > 0 ? `
+            <p class="text-[10px] text-gray-500 font-mono text-center px-2">
+                Note: ₹${formatMoney(stats.unlinkedTransfers)} (${stats.unlinkedTransferCount} deleted/unlinked ledger transfer${stats.unlinkedTransferCount === 1 ? '' : 's'}) excluded from Self &amp; Normal totals.
+            </p>
+        ` : '';
+
+        body.innerHTML = navHtml + filterBarHtml + doughnutHtml + kpiHtml + sourceCardsHtml + peopleListHtml + trendHtml + noteHtml;
+    } else {
+        // Monthly History Tab
+        const monthlyRows = allMonthKeys.map(mKey => ({
+            mKey,
+            isCurrent: mKey === currentMonthYear,
+            stats: calculateSelfVsOthersStats(mKey)
+        }));
+
+        const nonZeroMonths = monthlyRows.filter(r => r.stats.combinedTotal > 0 || r.stats.othersGot > 0);
+        const avgSelf = nonZeroMonths.length > 0 ? nonZeroMonths.reduce((s, r) => s + r.stats.selfSpent, 0) / nonZeroMonths.length : 0;
+        const avgOthers = nonZeroMonths.length > 0 ? nonZeroMonths.reduce((s, r) => s + r.stats.othersGave, 0) / nonZeroMonths.length : 0;
+        const highestSelfRow = nonZeroMonths.length > 0
+            ? nonZeroMonths.reduce((best, r) => r.stats.selfSpent > best.stats.selfSpent ? r : best, nonZeroMonths[0])
+            : null;
+
+        const insightHtml = `
+            <div class="bg-white/5 border border-white/10 rounded-2xl p-3.5 grid grid-cols-3 gap-2 text-center">
+                <div>
+                    <p class="text-[9px] text-gray-400 uppercase font-mono">Avg Self/Mo</p>
+                    <p class="text-xs font-mono font-bold text-amber-400 mt-0.5">₹${formatMoney(avgSelf)}</p>
+                </div>
+                <div>
+                    <p class="text-[9px] text-gray-400 uppercase font-mono">Avg Others/Mo</p>
+                    <p class="text-xs font-mono font-bold text-sky-400 mt-0.5">₹${formatMoney(avgOthers)}</p>
+                </div>
+                <div>
+                    <p class="text-[9px] text-gray-400 uppercase font-mono">Peak Self</p>
+                    <p class="text-[11px] font-mono font-bold text-white mt-0.5 truncate">${highestSelfRow && highestSelfRow.stats.selfSpent > 0 ? escapeSvoHtml(highestSelfRow.mKey) : '—'}</p>
+                </div>
+            </div>
+        `;
+
+        const cardsHtml = monthlyRows.map(row => {
+            const s = row.stats;
+            const safeKey = row.mKey.replace(/[^a-zA-Z0-9]/g, '-');
+            const detailPeopleHtml = s.normalBreakdown.length > 0
+                ? s.normalBreakdown.map(p => `
+                    <div class="flex justify-between items-center text-[11px] py-1.5 border-b border-white/5 last:border-0">
+                        <span class="text-gray-300 truncate pr-2">${escapeSvoHtml(p.name)}</span>
+                        <span class="font-mono shrink-0">
+                            <span class="text-sky-300 font-bold">Gave ₹${formatMoney(p.gave)}</span>
+                            ${p.got > 0 ? `<span class="text-gray-500"> • Got ₹${formatMoney(p.got)}</span>` : ''}
+                        </span>
+                    </div>
+                `).join('')
+                : `<p class="text-[10px] text-gray-500 font-mono py-1">No normal people transactions this month.</p>`;
+
+            return `
+                <div class="bg-white/5 rounded-2xl border ${row.isCurrent ? 'border-amber-400/30 shadow-[0_0_15px_rgba(245,166,35,0.08)]' : 'border-white/10'} overflow-hidden">
+                    <div class="p-4 space-y-3">
+                        <div class="flex items-center justify-between gap-2">
+                            <div class="flex items-center gap-2 min-w-0">
+                                <span class="text-sm font-bold text-white uppercase tracking-widest truncate">${escapeSvoHtml(row.mKey)}</span>
+                                ${row.isCurrent ? '<span class="text-[9px] bg-amber-500 text-black px-1.5 py-0.5 rounded font-mono font-bold shrink-0">LIVE</span>' : ''}
+                            </div>
+                            <div class="flex items-center gap-1.5 shrink-0">
+                                <button onclick="viewSvoMonthAnalytics('${escapeSvoHtml(row.mKey)}')" class="text-[10px] text-amber-400 font-bold uppercase tracking-wider bg-white/5 border border-amber-400/25 px-2.5 py-1 rounded-lg hover:bg-amber-400/10 flex items-center gap-1">
+                                    <i data-lucide="pie-chart" class="w-3 h-3"></i> Chart
+                                </button>
+                                <button onclick="toggleSvoHistoryMonth('${safeKey}')" class="w-7 h-7 rounded-lg bg-white/5 border border-white/10 flex items-center justify-center text-gray-400 hover:text-white">
+                                    <i class="fa-solid fa-chevron-down text-[10px] transition-transform" id="svo-icon-${safeKey}"></i>
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-2 gap-2.5">
+                            <div class="bg-black/25 rounded-xl p-2.5 border border-amber-400/15">
+                                <p class="text-[9px] text-amber-400 uppercase font-mono font-bold">Self</p>
+                                <p class="text-sm font-mono font-bold text-white mt-0.5">₹${formatMoney(s.selfSpent)}</p>
+                                <p class="text-[9px] text-gray-500 font-mono truncate">P: ₹${formatMoney(s.directPersonal)} + M: ₹${formatMoney(s.myselfGave)}</p>
+                            </div>
+                            <div class="bg-black/25 rounded-xl p-2.5 border border-sky-400/15">
+                                <p class="text-[9px] text-sky-400 uppercase font-mono font-bold">Gave to Others</p>
+                                <p class="text-sm font-mono font-bold text-white mt-0.5">₹${formatMoney(s.othersGave)}</p>
+                                <p class="text-[9px] text-gray-500 font-mono truncate">Got ₹${formatMoney(s.othersGot)} • Net ₹${formatMoney(s.othersNet)}</p>
+                            </div>
+                        </div>
+
+                        <div class="space-y-1">
+                            <div class="svo-split-track">
+                                <div class="svo-split-self" style="width: ${s.selfPercent.toFixed(1)}%"></div>
+                                <div class="svo-split-others" style="width: ${s.othersPercent.toFixed(1)}%"></div>
+                            </div>
+                            <div class="flex justify-between text-[9px] font-mono text-gray-500">
+                                <span>Self ${s.selfPercent.toFixed(0)}%</span>
+                                <span>Total ₹${formatMoney(s.combinedTotal)}</span>
+                                <span>Gave to Others ${s.othersPercent.toFixed(0)}%</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="svo-hist-${safeKey}" class="hidden px-4 pb-4 pt-2 border-t border-white/10 bg-black/25 space-y-2.5">
+                        <div class="flex justify-between text-[10px] font-mono">
+                            <span class="text-gray-400">Direct Personal (${s.directPersonalCount})</span>
+                            <span class="text-amber-300 font-bold">₹${formatMoney(s.directPersonal)}</span>
+                        </div>
+                        <div class="flex justify-between text-[10px] font-mono">
+                            <span class="text-gray-400">Myself Ledger (${s.myselfGaveCount} gave)</span>
+                            <span class="text-emerald-400 font-bold">₹${formatMoney(s.myselfGave)}</span>
+                        </div>
+                        <div class="pt-1.5 border-t border-white/5">
+                            <p class="text-[9px] text-sky-400 uppercase font-mono font-bold mb-1">Normal People Details</p>
+                            ${detailPeopleHtml}
+                        </div>
+                    </div>
+                </div>
+            `;
+        }).join('');
+
+        body.innerHTML = navHtml + insightHtml + `<div class="space-y-3">${cardsHtml}</div>`;
+    }
+
+    if (window.lucide && typeof window.lucide.createIcons === 'function') {
+        window.lucide.createIcons();
+    }
+}
+
+document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+        const modal = document.getElementById('selfVsOthersModal');
+        if (modal && !modal.classList.contains('hidden')) {
+            closeSelfVsOthersHistory();
+        }
+    }
+});

@@ -20,18 +20,26 @@
         </div>
     </div>
 
-    <!-- Search, View Toggle, and Sort Bar -->
+    <!-- Search, View Toggle, Month Filter, and Sort Bar -->
     <div class="flex flex-col md:flex-row gap-3 px-1">
         <div class="relative flex-1 flex items-center">
             <i data-lucide="search" class="w-4 h-4 absolute left-4 top-1/2 -translate-y-1/2 text-gray-500"></i>
             <input type="text" id="noteSearch" oninput="renderNotes()" placeholder="SEARCH NOTES BY TITLE, CONTENT, OR CATEGORY..." class="w-full bg-white/5 border border-white/10 rounded-2xl py-3 pl-11 pr-4 text-xs text-white uppercase tracking-widest focus:outline-none focus:border-neonBlue transition-all">
         </div>
-        <div class="flex gap-2 shrink-0">
+        <div class="flex flex-wrap gap-2 shrink-0">
             <!-- Grid vs List Toggle -->
             <button onclick="toggleNotesViewMode()" id="btnToggleViewMode" class="px-4 py-2.5 rounded-2xl bg-white/5 border border-white/10 text-xs text-gray-300 font-bold uppercase tracking-wider hover:bg-white/10 flex items-center gap-2 transition">
                 <i class="fa-solid fa-table-cells" id="iconViewMode"></i>
                 <span id="labelViewMode">Grid</span>
             </button>
+            <!-- Month Filter -->
+            <div class="relative flex items-center">
+                <i data-lucide="calendar" class="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-neonGreen pointer-events-none"></i>
+                <select id="selectNotesMonthFilter" onchange="changeNotesMonthFilter(this.value)" class="pl-9 pr-3 py-2.5 rounded-2xl bg-black border border-white/10 text-xs text-neonGreen uppercase tracking-wider focus:outline-none font-mono">
+                    <option value="all" class="bg-black">All Months</option>
+                    <option value="current" class="bg-black">This Month</option>
+                </select>
+            </div>
             <!-- Sort Selector -->
             <div class="relative flex items-center">
                 <i data-lucide="arrow-down-up" class="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-amber-400 pointer-events-none"></i>

@@ -116,6 +116,7 @@ async function handleRoute() {
         updateActiveTabButtons('expenses');
         await loadSectionHTML('expenses');
         showAllExpenses = false;
+        expensesCurrentPage = 1;
         renderExpenses();
     } else {
         window.location.hash = '#/expenses';
@@ -144,7 +145,7 @@ function handleSwipe() {
     const pOverlay = document.getElementById('personDetailOverlay');
     if (pOverlay && pOverlay.classList.contains('open')) return;
     
-    const modals = ['monthlyStatsModal', 'editInterestModal', 'txInputModal', 'addPersonContainer', 'historyModal', 'manualModal', 'editTxModal', 'addPastExpenseModal', 'noteInlineViewerOverlay'];
+    const modals = ['monthlyStatsModal', 'editInterestModal', 'txInputModal', 'addPersonContainer', 'historyModal', 'manualModal', 'editTxModal', 'addPastExpenseModal', 'noteInlineViewerOverlay', 'selfVsOthersModal'];
     for (let id of modals) {
         const el = document.getElementById(id);
         if (el && !el.classList.contains('hidden')) return;
