@@ -278,15 +278,16 @@ async function initSystem() {
             const data = await res.json();
             if (data.success && Array.isArray(data.users)) {
                 data.users.forEach(u => {
-                    const exists = userRegistry.find(x => x.id === u.id);
-                    if (!exists) userRegistry.push({ id: u.id, name: u.name, pin: u.pin });
+                    const idx = userRegistry.findIndex(x => x.id === u.id);
+                    const safe = { id: u.id, name: u.name, username: u.username || '', email: u.email || '' };
+                    if (idx === -1) userRegistry.push(safe);
+                    else userRegistry[idx] = { ...userRegistry[idx], ...safe };
                 });
                 localStorage.setItem('neonFlux_registry', JSON.stringify(userRegistry));
                 updateDbStatus(true, 'MongoDB');
 
-                // If user is not yet logged in, refresh user dropdown if visible
-                const select = document.getElementById('userSelect');
-                if (select && !currentUser && typeof showLogin === 'function' && userRegistry.length > 0) {
+                // Refresh auth screen view if user is not logged in and not currently on register
+                if (!currentUser && typeof showLogin === 'function' && userRegistry.length > 0 && location.hash !== '#/register') {
                     showLogin();
                 }
             }

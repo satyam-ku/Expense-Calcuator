@@ -54,33 +54,97 @@
     </div>
 
     <!-- Authentication View Shell -->
-    <div id="login-view" class="fixed inset-0 z-50 flex items-center justify-center p-6 bg-[#0c0804]">
-        <div class="glass-card-floating w-full max-w-sm p-10 text-center animate-pop-in relative overflow-hidden">
+    <div id="login-view" class="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-[#0c0804] overflow-y-auto">
+        <div class="glass-card-floating w-full max-w-sm p-7 sm:p-9 my-auto text-center animate-pop-in relative overflow-hidden">
             <div class="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-amber-400 via-yellow-200 to-orange-400 opacity-70"></div>
-            <h1 class="text-6xl font-extrabold tracking-tighter mb-2 bg-clip-text text-transparent bg-gradient-to-br from-amber-200 via-yellow-400 to-orange-400">FinCaL</h1>
-            <p class="text-xs uppercase tracking-[0.4em] text-gray-500 mb-10 font-mono">Financial Operating System</p>
+            <h1 class="text-5xl font-extrabold tracking-tighter mb-1.5 bg-clip-text text-transparent bg-gradient-to-br from-amber-200 via-yellow-400 to-orange-400">FinCaL</h1>
+            <p class="text-[10px] uppercase tracking-[0.4em] text-gray-500 mb-7 font-mono">Financial Operating System</p>
 
-            <div id="login-register" class="view-hidden space-y-6">
-                <input type="text" id="regName" placeholder="USERNAME" class="input-glass w-full p-4 uppercase tracking-widest text-sm">
-                <input type="number" id="regPin" inputmode="numeric" placeholder="SET PIN (4)" class="input-glass w-full p-4 font-mono text-2xl tracking-[0.5em]" oninput="if(this.value.length>4) this.value=this.value.slice(0,4)">
-                <button onclick="registerUser()" class="w-full bg-white text-black font-bold py-4 rounded-2xl shadow-[0_0_30px_rgba(255,255,255,0.25)] mt-2 hover:scale-[1.02] transition-transform text-sm tracking-widest uppercase">Initialize Account</button>
-                <button onclick="showLogin()" class="text-[11px] text-gray-500 hover:text-white uppercase tracking-widest mt-4">Cancel</button>
+            <!-- Registration Form -->
+            <div id="login-register" class="view-hidden space-y-3.5 text-left">
+                <div>
+                    <label for="regName" class="block text-[10px] text-gray-400 font-mono uppercase tracking-widest mb-1 ml-1">Full Name</label>
+                    <input type="text" id="regName" placeholder="e.g. Satyam Kumar" autocomplete="name" oninput="handleRegNameInput()" class="input-glass w-full px-4 py-3 text-sm text-left" style="text-align:left;">
+                </div>
+
+                <div>
+                    <label for="regEmail" class="block text-[10px] text-gray-400 font-mono uppercase tracking-widest mb-1 ml-1">Email Address</label>
+                    <input type="email" id="regEmail" placeholder="you@example.com" autocomplete="email" oninput="handleRegEmailInput()" class="input-glass w-full px-4 py-3 text-sm text-left" style="text-align:left;">
+                    <p id="regEmailStatus" class="hidden text-[10px] font-mono mt-1 ml-1"></p>
+                </div>
+
+                <div>
+                    <label for="regUsername" class="block text-[10px] text-gray-400 font-mono uppercase tracking-widest mb-1 ml-1">Username <span class="text-gray-600">(Unique)</span></label>
+                    <input type="text" id="regUsername" placeholder="e.g. satyam_ku" maxlength="24" autocomplete="username" oninput="handleRegUsernameInput()" class="input-glass w-full px-4 py-3 text-sm font-mono lowercase text-left" style="text-align:left;">
+                    <p id="regUsernameStatus" class="hidden text-[10px] font-mono mt-1 ml-1"></p>
+                    <div id="regUsernameSuggestions" class="hidden mt-2 space-y-1">
+                        <span class="block text-[9px] text-gray-500 font-mono uppercase tracking-wider ml-1">Suggestions:</span>
+                        <div id="regUsernameChips" class="flex flex-wrap gap-1.5"></div>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-2 gap-3 pt-1">
+                    <div>
+                        <label for="regPin" class="block text-[10px] text-gray-400 font-mono uppercase tracking-widest mb-1 ml-1">Set PIN (4)</label>
+                        <div class="relative">
+                            <input type="password" id="regPin" inputmode="numeric" maxlength="4" placeholder="• • • •" autocomplete="new-password" oninput="handleRegPinInput(this)" class="input-glass w-full py-3 px-2 pr-8 font-mono text-lg tracking-[0.35em] text-amber-400">
+                            <button type="button" onclick="togglePinVisibility('regPin', this)" title="Show/Hide PIN" class="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-500 hover:text-amber-400 text-xs">
+                                <i class="fa-solid fa-eye"></i>
+                            </button>
+                        </div>
+                    </div>
+                    <div>
+                        <label for="regConfirmPin" class="block text-[10px] text-gray-400 font-mono uppercase tracking-widest mb-1 ml-1">Confirm PIN</label>
+                        <div class="relative">
+                            <input type="password" id="regConfirmPin" inputmode="numeric" maxlength="4" placeholder="• • • •" autocomplete="new-password" oninput="handleRegPinInput(this)" class="input-glass w-full py-3 px-2 pr-8 font-mono text-lg tracking-[0.35em] text-amber-400">
+                            <button type="button" onclick="togglePinVisibility('regConfirmPin', this)" title="Show/Hide PIN" class="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-500 hover:text-amber-400 text-xs">
+                                <i class="fa-solid fa-eye"></i>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+                <p id="regPinStatus" class="hidden text-[10px] font-mono ml-1"></p>
+
+                <p id="regErrorMsg" class="hidden rounded-xl bg-red-950/70 border border-red-500/40 text-red-300 text-[11px] font-mono px-3 py-2 text-center"></p>
+
+                <button type="button" id="btnRegisterSubmit" onclick="registerUser()" class="w-full bg-gradient-to-r from-amber-400 to-orange-500 text-black font-bold py-3.5 rounded-2xl shadow-[0_0_25px_rgba(245,166,35,0.3)] mt-1 hover:scale-[1.01] transition-transform text-xs tracking-widest uppercase">Create Account</button>
+                <div class="text-center pt-1">
+                    <button type="button" onclick="showLogin()" class="text-[11px] text-gray-400 hover:text-white uppercase tracking-widest">Already have an account? Sign In</button>
+                </div>
             </div>
 
-            <div id="login-auth" class="view-hidden space-y-6">
-                <div class="mb-8">
-                    <div class="w-24 h-24 rounded-full bg-gradient-to-tr from-amber-950 to-stone-900 border border-amber-500/30 mx-auto flex items-center justify-center mb-6 shadow-[0_0_30px_rgba(245,166,35,0.2)]">
-                        <i class="fa-solid fa-fingerprint text-4xl text-amber-500"></i>
+            <!-- Sign In Form -->
+            <div id="login-auth" class="view-hidden space-y-5 text-left">
+                <div class="text-center mb-2">
+                    <div class="w-16 h-16 rounded-full bg-gradient-to-tr from-amber-950 to-stone-900 border border-amber-500/30 mx-auto flex items-center justify-center mb-3 shadow-[0_0_25px_rgba(245,166,35,0.18)]">
+                        <i class="fa-solid fa-shield-halved text-2xl text-amber-500"></i>
                     </div>
-                    <p class="text-xs text-gray-500 uppercase tracking-widest mb-3">Select Identity</p>
-                    <select id="userSelect" class="input-glass w-full p-3 text-base font-bold uppercase tracking-wider bg-black"></select>
+                    <p class="text-[10px] text-gray-500 uppercase tracking-widest font-mono">Sign in with Username or Email</p>
                 </div>
-                <input type="password" id="authPin" inputmode="numeric" placeholder="• • • •" class="input-glass w-full p-4 font-mono text-3xl tracking-[0.5em] text-amber-400" oninput="if(this.value.length>4) this.value=this.value.slice(0,4)">
-                <button onclick="authenticateUser()" class="w-full bg-gradient-to-r from-amber-500 to-orange-500 text-black font-bold py-4 rounded-2xl shadow-[0_0_25px_rgba(245,166,35,0.35)] mt-4 hover:scale-[1.02] transition-transform text-sm tracking-widest uppercase">Unlock Dashboard</button>
-                <div class="flex justify-between items-center mt-8 px-2">
-                    <button onclick="showRegister()" class="text-[10px] text-amber-600 hover:text-amber-400 transition-colors uppercase tracking-widest">+ Create Account</button>
+
+                <div>
+                    <label for="authIdentifier" class="block text-[10px] text-gray-400 font-mono uppercase tracking-widest mb-1 ml-1">Username or Email</label>
+                    <input type="text" id="authIdentifier" placeholder="username or you@example.com" autocomplete="username" onkeydown="if(event.key==='Enter') authenticateUser()" class="input-glass w-full px-4 py-3.5 text-sm text-left" style="text-align:left;">
+                </div>
+
+                <div>
+                    <label for="authPin" class="block text-[10px] text-gray-400 font-mono uppercase tracking-widest mb-1 ml-1">4-Digit PIN</label>
+                    <div class="relative">
+                        <input type="password" id="authPin" inputmode="numeric" maxlength="4" placeholder="• • • •" autocomplete="current-password" oninput="this.value=this.value.replace(/\D/g,'').slice(0,4)" onkeydown="if(event.key==='Enter') authenticateUser()" class="input-glass w-full p-3.5 pr-10 font-mono text-2xl tracking-[0.45em] text-amber-400">
+                        <button type="button" onclick="togglePinVisibility('authPin', this)" title="Show/Hide PIN" class="absolute right-3.5 top-1/2 -translate-y-1/2 text-gray-500 hover:text-amber-400 text-sm">
+                            <i class="fa-solid fa-eye"></i>
+                        </button>
+                    </div>
+                </div>
+
+                <p id="authErrorMsg" class="hidden rounded-xl bg-red-950/70 border border-red-500/40 text-red-300 text-[11px] font-mono px-3 py-2 text-center"></p>
+
+                <button type="button" id="btnLoginSubmit" onclick="authenticateUser()" class="w-full bg-gradient-to-r from-amber-500 to-orange-500 text-black font-bold py-3.5 rounded-2xl shadow-[0_0_25px_rgba(245,166,35,0.35)] hover:scale-[1.01] transition-transform text-xs tracking-widest uppercase">Unlock Dashboard</button>
+
+                <div class="flex justify-between items-center pt-4 px-1">
+                    <button type="button" onclick="showRegister()" class="text-[10px] text-amber-500 hover:text-amber-300 transition-colors uppercase tracking-widest font-bold">+ Create Account</button>
                     <div id="dbConnectionBadgeLogin"></div>
-                    <button onclick="resetSystem()" class="text-[10px] text-amber-900 hover:text-red-500 transition-colors uppercase tracking-widest">System Reset</button>
+                    <button type="button" onclick="resetSystem()" class="text-[10px] text-amber-900 hover:text-red-500 transition-colors uppercase tracking-widest">System Reset</button>
                 </div>
             </div>
         </div>

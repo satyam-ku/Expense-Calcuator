@@ -47,11 +47,9 @@ async function handleRoute() {
     // Auth Check Guard
     if (!currentUser) {
         if (hash === '#/register') {
-            await loadSectionHTML('login');
             renderAuthScreen();
             showRegister();
         } else {
-            await loadSectionHTML('login');
             renderAuthScreen();
             showLogin();
         }
