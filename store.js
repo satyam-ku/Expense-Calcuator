@@ -460,3 +460,512 @@ async function resetSystem() {
         window.location.reload(); 
     } 
 }
+
+// ==========================================================================
+// Full Account Data Backup: Export & Import (Expenses, Ledgers, Notes, Settings)
+// ==========================================================================
+
+let pendingBackupImport = null;
+
+function escapeBackupHtml(str) {
+    return String(str == null ? '' : str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function buildCurrentBackupPayload() {
+    return {
+        app: 'FinCaL',
+        schemaVersion: 1,
+        exportedAt: new Date().toISOString(),
+        user: currentUser ? { id: currentUser.id, name: currentUser.name } : null,
+        expensesData: {
+            budget: Number(expensesData.budget) || 0,
+            list: Array.isArray(expensesData.list) ? expensesData.list : [],
+            lastActiveMonth: expensesData.lastActiveMonth || formatCurrentMonthYear(),
+            historyStats: (expensesData.historyStats && typeof expensesData.historyStats === 'object') ? expensesData.historyStats : {}
+        },
+        peopleData: Array.isArray(peopleData) ? peopleData : [],
+        notesData: Array.isArray(notesData) ? notesData : [],
+        userNoteCategories: Array.isArray(userNoteCategories) && userNoteCategories.length > 0
+            ? userNoteCategories
+            : ['Personal', 'Work', 'Study', 'Ideas'],
+        settings: {
+            notesViewMode,
+            notesSortOrder,
+            activeNoteFilter,
+            expensesSortOrder,
+            personTxSortOrder,
+            expensesMonthFilter,
+            personTxMonthFilter,
+            notesMonthFilter
+        }
+    };
+}
+
+function setBackupStatus(message, type = 'info') {
+    const el = document.getElementById('backupStatusMessage');
+    if (!el) return;
+    const styles = {
+        success: 'bg-emerald-950/70 border-emerald-500/40 text-emerald-300',
+        error: 'bg-red-950/70 border-red-500/40 text-red-300',
+        info: 'bg-amber-950/70 border-amber-500/30 text-amber-200'
+    };
+    el.className = `rounded-2xl p-3 text-xs font-mono border ${styles[type] || styles.info}`;
+    el.innerText = message;
+    el.classList.remove('hidden');
+}
+
+function clearBackupStatus() {
+    const el = document.getElementById('backupStatusMessage');
+    if (!el) return;
+    el.classList.add('hidden');
+    el.innerText = '';
+}
+
+function renderBackupCurrentSummary() {
+    const container = document.getElementById('backupCurrentSummary');
+    if (!container) return;
+    const expCount = Array.isArray(expensesData.list) ? expensesData.list.length : 0;
+    const ledgerCount = Array.isArray(peopleData) ? peopleData.length : 0;
+    const noteCount = Array.isArray(notesData) ? notesData.length : 0;
+    const budgetVal = Number(expensesData.budget) || 0;
+
+    container.innerHTML = `
+        <div class="bg-white/5 border border-white/10 rounded-xl p-2.5 text-center">
+            <p class="text-[9px] text-gray-400 font-mono uppercase">Expenses</p>
+            <p class="text-sm font-mono font-bold text-amber-300 mt-0.5">${expCount}</p>
+        </div>
+        <div class="bg-white/5 border border-white/10 rounded-xl p-2.5 text-center">
+            <p class="text-[9px] text-gray-400 font-mono uppercase">Ledgers</p>
+            <p class="text-sm font-mono font-bold text-sky-300 mt-0.5">${ledgerCount}</p>
+        </div>
+        <div class="bg-white/5 border border-white/10 rounded-xl p-2.5 text-center">
+            <p class="text-[9px] text-gray-400 font-mono uppercase">Notes</p>
+            <p class="text-sm font-mono font-bold text-emerald-300 mt-0.5">${noteCount}</p>
+        </div>
+        <div class="bg-white/5 border border-white/10 rounded-xl p-2.5 text-center">
+            <p class="text-[9px] text-gray-400 font-mono uppercase">Budget</p>
+            <p class="text-xs font-mono font-bold text-white mt-1 truncate">₹${formatMoney(budgetVal)}</p>
+        </div>
+    `;
+}
+
+function openBackupModal() {
+    if (!currentUser) return;
+    pendingBackupImport = null;
+    clearBackupStatus();
+    const preview = document.getElementById('backupImportPreview');
+    if (preview) {
+        preview.classList.add('hidden');
+        preview.innerHTML = '';
+    }
+    const fileInput = document.getElementById('backupFileInput');
+    if (fileInput) fileInput.value = '';
+
+    renderBackupCurrentSummary();
+    const modal = document.getElementById('backupModal');
+    if (modal) modal.classList.remove('hidden');
+    if (window.lucide && typeof window.lucide.createIcons === 'function') {
+        window.lucide.createIcons();
+    }
+}
+
+function closeBackupModal() {
+    const modal = document.getElementById('backupModal');
+    if (modal) modal.classList.add('hidden');
+    pendingBackupImport = null;
+}
+
+function triggerBackupFileInput() {
+    const input = document.getElementById('backupFileInput');
+    if (input) {
+        input.value = '';
+        input.click();
+    }
+}
+
+function exportFullBackup() {
+    if (!currentUser) return setBackupStatus('Please login first to export data.', 'error');
+    try {
+        const payload = buildCurrentBackupPayload();
+        const jsonStr = JSON.stringify(payload, null, 2);
+        const blob = new Blob([jsonStr], { type: 'application/json' });
+        const url = window.URL.createObjectURL(blob);
+        const safeName = (currentUser.name || 'user').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'user';
+        const dateStamp = new Date().toISOString().slice(0, 10);
+        const filename = `fincal_backup_${safeName}_${dateStamp}.json`;
+
+        const a = document.createElement('a');
+        a.setAttribute('href', url);
+        a.setAttribute('download', filename);
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+
+        const totalTx = payload.peopleData.reduce((sum, p) => sum + (Array.isArray(p.transactions) ? p.transactions.length : 0), 0);
+        setBackupStatus(
+            `Exported "${filename}" (${payload.expensesData.list.length} expenses, ${payload.peopleData.length} ledgers / ${totalTx} txns, ${payload.notesData.length} notes).`,
+            'success'
+        );
+    } catch (err) {
+        console.error('Export failed:', err);
+        setBackupStatus('Export failed. Please try again.', 'error');
+    }
+}
+
+function validateBackupPayload(raw) {
+    if (Array.isArray(raw)) {
+        return { valid: false, error: 'This looks like a Notes-only export. Please select a full FinCaL backup JSON file.' };
+    }
+    if (!raw || typeof raw !== 'object') {
+        return { valid: false, error: 'Invalid backup file format (expected a JSON object).' };
+    }
+    const hasCoreSection = (
+        (raw.expensesData && typeof raw.expensesData === 'object') ||
+        Array.isArray(raw.peopleData) ||
+        Array.isArray(raw.notesData)
+    );
+    if (!hasCoreSection) {
+        return { valid: false, error: 'File does not contain FinCaL expenses, ledgers, or notes data.' };
+    }
+
+    const exp = (raw.expensesData && typeof raw.expensesData === 'object') ? raw.expensesData : {};
+    const normalized = {
+        app: raw.app || 'FinCaL',
+        exportedAt: raw.exportedAt || null,
+        user: raw.user && typeof raw.user === 'object' ? { id: raw.user.id || '', name: raw.user.name || '' } : null,
+        expensesData: {
+            budget: isNaN(parseFloat(exp.budget)) ? 0 : parseFloat(exp.budget),
+            list: Array.isArray(exp.list) ? exp.list.filter(item => item && typeof item === 'object').map(item => ({
+                ...item,
+                amount: parseFloat(item.amount) || 0
+            })) : [],
+            lastActiveMonth: exp.lastActiveMonth || formatCurrentMonthYear(),
+            historyStats: (exp.historyStats && typeof exp.historyStats === 'object') ? { ...exp.historyStats } : {}
+        },
+        peopleData: Array.isArray(raw.peopleData) ? raw.peopleData.filter(p => p && typeof p === 'object').map(p => ({
+            ...p,
+            transactions: Array.isArray(p.transactions) ? p.transactions.filter(t => t && typeof t === 'object').map(t => ({
+                ...t,
+                amount: parseFloat(t.amount) || 0
+            })) : [],
+            members: Array.isArray(p.members) ? [...p.members] : []
+        })) : [],
+        notesData: Array.isArray(raw.notesData) ? raw.notesData.filter(n => n && typeof n === 'object').map(n => ({
+            ...n,
+            category: n.category || 'Personal',
+            isPinned: Boolean(n.isPinned),
+            isFavorite: Boolean(n.isFavorite),
+            isArchived: Boolean(n.isArchived),
+            isTrashed: Boolean(n.isTrashed),
+            colorCode: n.colorCode || 'neonBlue'
+        })) : [],
+        userNoteCategories: Array.isArray(raw.userNoteCategories) && raw.userNoteCategories.length > 0
+            ? raw.userNoteCategories.filter(c => typeof c === 'string' && c.trim().length > 0).map(c => c.trim())
+            : ['Personal', 'Work', 'Study', 'Ideas'],
+        settings: (raw.settings && typeof raw.settings === 'object') ? { ...raw.settings } : {}
+    };
+
+    // Normalize legacy bare month keys in historyStats (e.g. 'Jul' -> 'Jul 2026')
+    const currentYear = new Date().getFullYear();
+    const migratedStats = {};
+    Object.keys(normalized.expensesData.historyStats).forEach(key => {
+        if (!key.includes(' ') && MONTH_NAMES.includes(key)) {
+            migratedStats[`${key} ${currentYear}`] = normalized.expensesData.historyStats[key];
+        } else {
+            migratedStats[key] = normalized.expensesData.historyStats[key];
+        }
+    });
+    normalized.expensesData.historyStats = migratedStats;
+
+    return { valid: true, payload: normalized };
+}
+
+function handleBackupFileSelect(event) {
+    const file = event && event.target && event.target.files ? event.target.files[0] : null;
+    const preview = document.getElementById('backupImportPreview');
+    pendingBackupImport = null;
+    if (preview) {
+        preview.classList.add('hidden');
+        preview.innerHTML = '';
+    }
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = (e) => {
+        let parsed;
+        try {
+            parsed = JSON.parse(e.target.result);
+        } catch (err) {
+            setBackupStatus('Invalid JSON file. Could not parse backup contents.', 'error');
+            return;
+        }
+
+        const check = validateBackupPayload(parsed);
+        if (!check.valid) {
+            setBackupStatus(check.error, 'error');
+            return;
+        }
+
+        pendingBackupImport = check.payload;
+        clearBackupStatus();
+
+        const p = check.payload;
+        const ledgerTxCount = p.peopleData.reduce((sum, person) => sum + person.transactions.length, 0);
+        const historyCount = Object.keys(p.expensesData.historyStats).length;
+        const exportedDateLabel = p.exportedAt
+            ? new Date(p.exportedAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+            : 'Unknown date';
+        const sourceUserLabel = p.user && p.user.name ? escapeBackupHtml(p.user.name) : 'FinCaL Account';
+
+        if (preview) {
+            preview.innerHTML = `
+                <div class="bg-black/35 border border-sky-400/25 rounded-2xl p-3.5 space-y-2.5">
+                    <div class="flex items-center justify-between gap-2 text-[10px] font-mono">
+                        <span class="text-sky-300 font-bold uppercase truncate">From: ${sourceUserLabel}</span>
+                        <span class="text-gray-500 shrink-0">${escapeBackupHtml(exportedDateLabel)}</span>
+                    </div>
+                    <div class="grid grid-cols-3 gap-2 text-center">
+                        <div class="bg-white/5 rounded-xl p-2">
+                            <p class="text-[9px] text-gray-400 font-mono uppercase">Expenses</p>
+                            <p class="text-xs font-mono font-bold text-amber-300">${p.expensesData.list.length}</p>
+                            <p class="text-[8px] text-gray-500 font-mono">${historyCount} hist mo.</p>
+                        </div>
+                        <div class="bg-white/5 rounded-xl p-2">
+                            <p class="text-[9px] text-gray-400 font-mono uppercase">Ledgers</p>
+                            <p class="text-xs font-mono font-bold text-sky-300">${p.peopleData.length}</p>
+                            <p class="text-[8px] text-gray-500 font-mono">${ledgerTxCount} txns</p>
+                        </div>
+                        <div class="bg-white/5 rounded-xl p-2">
+                            <p class="text-[9px] text-gray-400 font-mono uppercase">Notes</p>
+                            <p class="text-xs font-mono font-bold text-emerald-300">${p.notesData.length}</p>
+                            <p class="text-[8px] text-gray-500 font-mono">${p.userNoteCategories.length} cats</p>
+                        </div>
+                    </div>
+                    <p class="text-[10px] text-gray-400 font-mono text-center">Budget: <span class="text-white font-bold">₹${formatMoney(p.expensesData.budget)}</span> • File: <span class="text-gray-300">${escapeBackupHtml(file.name)}</span></p>
+                </div>
+                <div class="grid grid-cols-2 gap-2.5">
+                    <button onclick="applyBackupImport('merge')" class="py-3 rounded-2xl bg-white/5 border border-sky-400/35 text-sky-300 font-bold text-xs uppercase tracking-wider hover:bg-sky-500/15 transition">Merge Data</button>
+                    <button onclick="applyBackupImport('replace')" class="py-3 rounded-2xl bg-emerald-500 text-black font-bold text-xs uppercase tracking-wider shadow-[0_0_18px_rgba(16,185,129,0.3)] hover:bg-emerald-400 transition">Replace All</button>
+                </div>
+            `;
+            preview.classList.remove('hidden');
+        }
+    };
+    reader.onerror = () => {
+        setBackupStatus('Failed to read the selected file.', 'error');
+    };
+    reader.readAsText(file);
+}
+
+function mergeBackupIntoState(incoming) {
+    // 1. Merge expenses
+    const existingExpIds = new Set(expensesData.list.map(item => String(item.id)));
+    incoming.expensesData.list.forEach(item => {
+        if (!existingExpIds.has(String(item.id))) {
+            expensesData.list.push(item);
+            existingExpIds.add(String(item.id));
+        }
+    });
+    if ((Number(expensesData.budget) || 0) === 0 && incoming.expensesData.budget > 0) {
+        expensesData.budget = incoming.expensesData.budget;
+    }
+    if (!expensesData.historyStats) expensesData.historyStats = {};
+    Object.keys(incoming.expensesData.historyStats).forEach(mKey => {
+        const incStat = incoming.expensesData.historyStats[mKey];
+        if (!expensesData.historyStats[mKey]) {
+            expensesData.historyStats[mKey] = { limit: Number(incStat.limit) || 0, spent: Number(incStat.spent) || 0 };
+        } else if ((Number(expensesData.historyStats[mKey].limit) || 0) === 0 && (Number(incStat.limit) || 0) > 0) {
+            expensesData.historyStats[mKey].limit = Number(incStat.limit) || 0;
+        }
+    });
+    Object.keys(expensesData.historyStats).forEach(mKey => {
+        const mSpent = expensesData.list.filter(item => isItemInMonthYear(item, mKey)).reduce((sum, i) => sum + (parseFloat(i.amount) || 0), 0);
+        expensesData.historyStats[mKey].spent = mSpent;
+    });
+
+    // 2. Merge people ledgers & transactions
+    incoming.peopleData.forEach(incPerson => {
+        const existingPerson = peopleData.find(p => String(p.id) === String(incPerson.id));
+        if (!existingPerson) {
+            peopleData.push(incPerson);
+        } else {
+            if (!Array.isArray(existingPerson.transactions)) existingPerson.transactions = [];
+            const txIds = new Set(existingPerson.transactions.map(t => String(t.id)));
+            incPerson.transactions.forEach(tx => {
+                if (!txIds.has(String(tx.id))) {
+                    existingPerson.transactions.push(tx);
+                    txIds.add(String(tx.id));
+                }
+            });
+            if (existingPerson.isGroup && Array.isArray(incPerson.members)) {
+                const memberSet = new Set(existingPerson.members.map(String));
+                incPerson.members.forEach(mId => {
+                    if (!memberSet.has(String(mId))) {
+                        existingPerson.members.push(mId);
+                        memberSet.add(String(mId));
+                    }
+                });
+            }
+        }
+    });
+
+    // 3. Merge notes
+    const noteIds = new Set(notesData.map(n => String(n.id)));
+    incoming.notesData.forEach(n => {
+        if (!noteIds.has(String(n.id))) {
+            notesData.push(n);
+            noteIds.add(String(n.id));
+        }
+    });
+
+    // 4. Merge note categories
+    const catSet = new Set(userNoteCategories);
+    incoming.userNoteCategories.forEach(c => {
+        if (!catSet.has(c)) {
+            userNoteCategories.push(c);
+            catSet.add(c);
+        }
+    });
+}
+
+function replaceStateWithBackup(incoming) {
+    expensesData = {
+        budget: incoming.expensesData.budget,
+        list: [...incoming.expensesData.list],
+        lastActiveMonth: incoming.expensesData.lastActiveMonth || formatCurrentMonthYear(),
+        historyStats: { ...incoming.expensesData.historyStats }
+    };
+    peopleData = incoming.peopleData.map(p => ({ ...p, transactions: [...p.transactions], members: [...p.members] }));
+    notesData = incoming.notesData.map(n => ({ ...n }));
+    userNoteCategories = [...incoming.userNoteCategories];
+
+    const s = incoming.settings || {};
+    if (s.notesViewMode) notesViewMode = s.notesViewMode;
+    if (s.notesSortOrder) notesSortOrder = s.notesSortOrder;
+    if (s.activeNoteFilter) activeNoteFilter = s.activeNoteFilter;
+    if (s.expensesSortOrder) expensesSortOrder = s.expensesSortOrder;
+    if (s.personTxSortOrder) personTxSortOrder = s.personTxSortOrder;
+    if (s.expensesMonthFilter) expensesMonthFilter = s.expensesMonthFilter;
+    if (s.personTxMonthFilter) personTxMonthFilter = s.personTxMonthFilter;
+    if (s.notesMonthFilter) notesMonthFilter = s.notesMonthFilter;
+}
+
+async function syncDataWithBackendImmediate() {
+    if (!currentUser) return false;
+    clearTimeout(saveDebounceTimer);
+    try {
+        const payload = {
+            expensesData,
+            peopleData,
+            notesData,
+            userNoteCategories,
+            settings: {
+                notesViewMode,
+                notesSortOrder,
+                activeNoteFilter,
+                expensesSortOrder,
+                personTxSortOrder,
+                expensesMonthFilter,
+                personTxMonthFilter,
+                notesMonthFilter
+            }
+        };
+        const res = await fetch(`${API_BASE}/api/data/${currentUser.id}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        if (res.ok) {
+            updateDbStatus(true, 'MongoDB Synced');
+            setTimeout(() => updateDbStatus(true, 'MongoDB'), 2000);
+            return true;
+        }
+    } catch (e) {
+        console.warn('Immediate MongoDB sync failed, saved in localStorage:', e);
+        updateDbStatus(false, 'Local Cache');
+    }
+    return false;
+}
+
+async function applyBackupImport(mode) {
+    if (!currentUser || !pendingBackupImport) return;
+    const isReplace = mode === 'replace';
+    const confirmTitle = isReplace ? 'Replace All Data?' : 'Merge Backup Data?';
+    const confirmMsg = isReplace
+        ? 'Your current expenses, ledgers, notes, and settings will be replaced with this backup.'
+        : 'New expenses, ledger transactions, notes, and categories from this backup will be added without deleting existing data.';
+
+    if (!(await customConfirm(confirmTitle, confirmMsg))) return;
+
+    if (isReplace) {
+        replaceStateWithBackup(pendingBackupImport);
+    } else {
+        mergeBackupIntoState(pendingBackupImport);
+    }
+
+    // Ensure 'myself' ledger invariant always holds
+    if (!peopleData.some(x => x.id === 'myself')) {
+        peopleData.push({ id: 'myself', name: 'Myself', transactions: [], interestMode: 'none', isGroup: false });
+    }
+
+    expensesCurrentPage = 1;
+    personTxCurrentPage = 1;
+
+    // Persist immediately to localStorage + MongoDB
+    localStorage.setItem('neonFlux_expenses_' + currentUser.id, JSON.stringify(expensesData));
+    localStorage.setItem('neonFlux_people_' + currentUser.id, JSON.stringify(peopleData));
+    localStorage.setItem('neonFlux_notes_' + currentUser.id, JSON.stringify(notesData));
+    localStorage.setItem('neonFlux_noteCats_' + currentUser.id, JSON.stringify(userNoteCategories));
+    localStorage.setItem('neonFlux_noteViewMode_' + currentUser.id, notesViewMode);
+    localStorage.setItem('neonFlux_noteSort_' + currentUser.id, notesSortOrder);
+    localStorage.setItem('neonFlux_expensesSort_' + currentUser.id, expensesSortOrder);
+    localStorage.setItem('neonFlux_personTxSort_' + currentUser.id, personTxSortOrder);
+    localStorage.setItem('neonFlux_notesMonthFilter_' + currentUser.id, notesMonthFilter);
+
+    const synced = await syncDataWithBackendImmediate();
+
+    // Refresh active UI cleanly
+    const personOverlay = document.getElementById('personDetailOverlay');
+    if (personOverlay && personOverlay.classList.contains('open')) {
+        personOverlay.classList.replace('open', 'closed');
+        activePersonId = null;
+    }
+    const noteOverlay = document.getElementById('noteInlineViewerOverlay');
+    if (noteOverlay && !noteOverlay.classList.contains('hidden')) {
+        noteOverlay.classList.add('hidden');
+        activeNoteViewingId = null;
+    }
+    if (typeof renderExpenses === 'function') renderExpenses();
+    if (typeof renderPeopleGrid === 'function') renderPeopleGrid();
+    if (typeof renderNotes === 'function') renderNotes();
+
+    pendingBackupImport = null;
+    const preview = document.getElementById('backupImportPreview');
+    if (preview) {
+        preview.classList.add('hidden');
+        preview.innerHTML = '';
+    }
+    const fileInput = document.getElementById('backupFileInput');
+    if (fileInput) fileInput.value = '';
+
+    renderBackupCurrentSummary();
+    setBackupStatus(
+        `${isReplace ? 'Full restore' : 'Merge'} complete! (${expensesData.list.length} expenses, ${peopleData.length} ledgers, ${notesData.length} notes)${synced ? ' • Synced to MongoDB.' : ' • Saved locally (MongoDB offline).'}`,
+        'success'
+    );
+}
+
+document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+        const modal = document.getElementById('backupModal');
+        if (modal && !modal.classList.contains('hidden')) {
+            closeBackupModal();
+        }
+    }
+});

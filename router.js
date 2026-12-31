@@ -145,7 +145,7 @@ function handleSwipe() {
     const pOverlay = document.getElementById('personDetailOverlay');
     if (pOverlay && pOverlay.classList.contains('open')) return;
     
-    const modals = ['monthlyStatsModal', 'editInterestModal', 'txInputModal', 'addPersonContainer', 'historyModal', 'manualModal', 'editTxModal', 'addPastExpenseModal', 'noteInlineViewerOverlay', 'selfVsOthersModal'];
+    const modals = ['monthlyStatsModal', 'editInterestModal', 'txInputModal', 'addPersonContainer', 'historyModal', 'manualModal', 'editTxModal', 'addPastExpenseModal', 'noteInlineViewerOverlay', 'selfVsOthersModal', 'backupModal'];
     for (let id of modals) {
         const el = document.getElementById(id);
         if (el && !el.classList.contains('hidden')) return;
